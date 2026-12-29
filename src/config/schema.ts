@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_NPM_REGISTRY } from "../context/npm-registry.js";
 import { ConfigError } from "../errors.js";
 import type {
   CustomRuleCheck,
@@ -44,6 +45,8 @@ export interface DepsConfig {
   allowInstallScripts: string[];
   allowlist: string[];
   blockUnpinned: boolean;
+  /** npm registry base URL used when `--network` is passed. */
+  registryUrl: string;
 }
 
 export interface ScopeConfig {
@@ -195,6 +198,12 @@ export const RawConfigSchema = z
         allowInstallScripts: z.array(z.string()).optional(),
         allowlist: z.array(z.string()).optional(),
         blockUnpinned: z.boolean().optional(),
+        registryUrl: z
+          .string()
+          .refine((value) => value.trim() !== "", {
+            message: "Registry URL must not be empty",
+          })
+          .optional(),
       })
       .strict()
       .optional(),
@@ -249,6 +258,7 @@ export function resolveConfig(raw?: RawConfig): ResolvedConfig {
         : [],
       allowlist: r.deps?.allowlist ? [...r.deps.allowlist] : [],
       blockUnpinned: r.deps?.blockUnpinned ?? true,
+      registryUrl: r.deps?.registryUrl?.trim() || DEFAULT_NPM_REGISTRY,
     },
     scope: {
       maxFiles: r.scope?.maxFiles ?? 25,

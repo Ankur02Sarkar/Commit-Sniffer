@@ -1,5 +1,6 @@
 import type { ParsedFile } from "../ast/parser.js";
 import type { ResolvedConfig } from "../config/schema.js";
+import type { NpmPackument } from "../context/npm-registry.js";
 import type { EffectiveSeverity, PreCommitFile, RuleFinding, Severity } from "../types.js";
 
 /** A call (or constructor call) matched by `ctx.findAddedCalls` on an added line. */
@@ -44,6 +45,13 @@ export interface RuleContext {
    * (`console.*`, `*.execSync`).
    */
   findAddedCalls(pattern: string | readonly string[]): AddedCallHit[];
+  /** True when the CLI/run was given `--network` (opt-in npm registry metadata lookups). */
+  network: boolean;
+  /**
+   * Fetch npm registry packument metadata for a package (cached per run; resolves
+   * undefined when network mode is disabled, the package is missing, or the lookup fails).
+   */
+  fetchPackageMetadata(packageName: string): Promise<NpmPackument | undefined>;
 }
 
 export interface RuleDefinition {

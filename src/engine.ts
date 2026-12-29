@@ -4,6 +4,7 @@ import {
   suppressionMatches,
   type SuppressionDirective,
 } from "./ast/suppressions.js";
+import { createNpmRegistryClient } from "./context/npm-registry.js";
 import { matchesAnyPattern } from "./context/test-files.js";
 import { loadConfig } from "./config/loader.js";
 import {
@@ -99,6 +100,11 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
     baseFileCache.set(filePath, content ?? null);
     return content;
   };
+  const network = options.network === true;
+  const registryClient = network
+    ? createNpmRegistryClient({ registryUrl: config.deps.registryUrl })
+    : undefined;
+
   const createContext = (files: PreCommitFile[]): RuleContext => ({
     cwd: collection.root,
     files,
@@ -107,6 +113,11 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
     readBaseFile,
     parseFile,
     findAddedCalls: (pattern) => findAddedCallsInFiles(files, parseFile, pattern),
+    network,
+    fetchPackageMetadata: (packageName) =>
+      registryClient === undefined
+        ? Promise.resolve(undefined)
+        : registryClient.fetchPackage(packageName),
   });
   const ctx = createContext(collection.files);
 

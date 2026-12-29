@@ -311,7 +311,7 @@ describe("commit-sniffer init CLI", () => {
       const rules = runCli(repo.dir, ["rules", "--format", "json"]);
       expect(rules.status).toBe(0);
       const parsed = JSON.parse(rules.stdout) as { version: string; rules: unknown[] };
-      expect(parsed.version).toBe("0.2.0");
+      expect(parsed.version).toBe("0.3.0");
       expect(parsed.rules).toHaveLength(11);
     } finally {
       repo.cleanup();

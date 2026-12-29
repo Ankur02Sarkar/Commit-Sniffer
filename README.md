@@ -59,7 +59,7 @@ Policy & Execution Options:
   --strict                Treat all warnings as errors (exit code 1)
   --only <rules>          Comma-separated list of rule IDs to run
   --skip <rules>          Comma-separated list of rule IDs to skip
-  --network               Allow opt-in npm registry lookups for new dependencies
+  --network               Allow opt-in npm registry metadata lookups for new/bumped dependencies
   --max-files <n>         Override blast-radius max modified files threshold
   --no-cache              Disable incremental AST/content-hash caching
 
@@ -93,7 +93,7 @@ Every rule has a unique ID, default severity (`error` | `warn` | `off`), and a d
 | Rule ID | Category | Default | What It Catches |
 | :--- | :--- | :---: | :--- |
 | `env/undeclared-var` | Runtime Safety | `error` | References to env vars missing from `.env.example`, compose, `wrangler.toml`, or Zod env schemas. |
-| `deps/install-script` | Supply Chain | `error` | Newly added or bumped packages that declare lifecycle install scripts (offline). |
+| `deps/install-script` | Supply Chain | `error` | Newly added or bumped packages that declare lifecycle install scripts (offline), plus opt-in `--network` registry metadata risks (new package age, deprecation, missing provenance). |
 | `deps/unpinned-or-suspicious` | Supply Chain | `warn` | Wildcard (`*`, `latest`, `1.x`), git URL, or non-allowlisted dependencies added in the pre-commit. |
 | `deps/lockfile-drift` | Supply Chain | `error` | `package.json` dependency changes without updating `bun.lock`, `package-lock.json`, or `pnpm-lock.yaml`. |
 | `security/unsafe-sink` | Security | `error` | New XSS (`dangerouslySetInnerHTML`, `.innerHTML`/`.outerHTML`, `document.write`), code-execution (`eval`, `Function`, string `setTimeout`/`setInterval`), command-injection (`exec`, `execSync`, `Bun.spawn`, `Bun.$`) and SQL-injection sinks. |
@@ -121,7 +121,8 @@ Built-in runtime variables (`NODE_ENV`, `CI`, `TZ`, `PORT`, `PWD`, `HOME`, `BUN_
 
 All dependency rules compare every touched `package.json` (root or workspace) against its baseline version — `HEAD` for default/staged modes, the index for `--working`, the merge-base for `--base`, and the first parent for `--commit`. Untracked manifests are compared against an empty manifest.
 
-* **`deps/install-script`** inspects new and version-bumped packages across `dependencies`, `devDependencies`, `optionalDependencies`, and `peerDependencies`. Fully offline, it reads lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`) from `node_modules/<pkg>/package.json` (including package-local `node_modules` for workspace manifests) and install-script flags from lockfiles (`bun.lock` / `package-lock.json` `hasInstallScript`, `pnpm-lock.yaml` `requiresBuild`). Packages in `deps.allowInstallScripts` are skipped.
+* **`deps/install-script`** inspects new and version-bumped packages across `dependencies`, `devDependencies`, `optionalDependencies`, and `peerDependencies`. Offline (default), it reads lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`) from `node_modules/<pkg>/package.json` (including package-local `node_modules` for workspace manifests) and install-script flags from lockfiles (`bun.lock` / `package-lock.json` `hasInstallScript`, `pnpm-lock.yaml` `requiresBuild`). Packages in `deps.allowInstallScripts` are skipped.
+  * **Online metadata mode (`--network`, opt-in)** — Also queries the npm registry packument for each added/bumped registry spec (local/git specs are skipped) and flags: lifecycle install scripts declared in registry metadata (deduped against offline script findings), deprecated versions with the deprecation message, versions published **less than 7 days ago**, and versions **without a provenance attestation**. Packument lookups are cached per run and run in parallel; HTTP errors, 404s, timeouts (5s) and malformed responses are skipped gracefully without failing the check. Registry URL precedence: `COMMIT_SNIFFER_NPM_REGISTRY`, `npm_config_registry` / `NPM_CONFIG_REGISTRY`, `deps.registryUrl`, then `https://registry.npmjs.org`. No network requests occur unless `--network` is passed.
 * **`deps/unpinned-or-suspicious`** flags wildcard specifiers (`*`, `latest`, `x`, `1.x`, `1.2.*`) and git URLs (`git+…`, `git://…`, `git@…`, `github:`, `gitlab:`, `bitbucket:`, github/gitlab/bitbucket https URLs, `*.git` URLs). Set `deps.blockUnpinned: false` to allow wildcards while still flagging git URLs. When `deps.allowlist` is non-empty, only listed packages are allowed without warning.
 * **`deps/lockfile-drift`** requires at least one supported lockfile file (`bun.lock`, `package-lock.json`, `pnpm-lock.yaml`) to be added or modified in the same pre-commit whenever any dependency section of a touched `package.json` changes (added, bumped, or removed). Non-dependency edits such as scripts or version do not require a lockfile update.
 
@@ -197,6 +198,8 @@ export default defineConfig({
     allowInstallScripts: ["esbuild", "sharp", "prisma"],
     allowlist: [],
     blockUnpinned: true,
+    // npm registry used only when --network is passed (env vars override this)
+    registryUrl: "https://registry.npmjs.org",
   },
 
   scope: {
@@ -241,7 +244,7 @@ Custom rules live in the `customRules` array of a `.ts` / `.mjs` config (use `de
 
 * **Fields** — `id` (required, unique, must not collide with built-in rule IDs or `suppression/no-reason`), `severity` (`"error" | "warn" | "off"`, default `"warn"`), `description` (shown in `commit-sniffer rules`), `docs` (shown in `explain`, defaults to the description), `category` (default `"Custom"`), `matchFiles` (optional globs), and `check(ctx)` (sync or async; returns rule findings or throws).
 * **`matchFiles`** — When non-empty, `ctx.files`, `ctx.findAddedCalls(...)`, and the helper scan only files matching at least one glob (picomatch, dotfiles included). If no pre-commit file matches, the rule is not invoked. When omitted/empty, the rule sees all pre-commit files.
-* **`check(ctx)` context** — Same `RuleContext` as built-in rules: `cwd`, `files`, `config`, `readFile`, `readBaseFile`, `parseFile`, plus `ctx.findAddedCalls(pattern)` which returns `{ file, line, column, endLine, callee, excerpt }` for `CallExpression`s / `NewExpression`s intersecting added lines. Patterns are exact callee chains (`console.log`), an array of patterns (`["eval", "Function"]`), or `*` globs (`console.warn` → `console.warn`, `console.*`, `*.execSync`). Comments and string literals are never matched.
+* **`check(ctx)` context** — Same `RuleContext` as built-in rules: `cwd`, `files`, `config`, `readFile`, `readBaseFile`, `parseFile`, plus `ctx.findAddedCalls(pattern)` which returns `{ file, line, column, endLine, callee, excerpt }` for `CallExpression`s / `NewExpression`s intersecting added lines. Patterns are exact callee chains (`console.log`), an array of patterns (`["eval", "Function"]`), or `*` globs (`console.warn` → `console.warn`, `console.*`, `*.execSync`). Comments and string literals are never matched. `ctx.network` reflects `--network`, and `ctx.fetchPackageMetadata(name)` returns cached npm packument data (or `undefined` when offline/failed).
 * **Findings** — Return objects with at least `message`; optional `file`, `line`, `column`, `endLine`, `suggestion`, `excerpt`, and per-finding `severity`. Return `file: hit.file` when using `findAddedCalls` across files (findings without `file` are repository-level).
 * **Severity & filtering** — `config.rules[<custom-id>]` overrides the rule's own `severity`; `"off"` disables it. `--only`/`--skip`, `--strict`, inline `// commit-sniffer-ignore-next-line <custom-id> -- reason` suppressions, `--agent`, and `rules`/`explain` all work with custom rule IDs.
 * **Validation** — Malformed custom rules (missing `check` function, duplicate/built-in/reserved IDs, non-array `matchFiles`, unknown `rules` keys) fail config validation with exit code 2. JSON configs cannot define functions, so declaring `customRules` there is rejected.
@@ -363,6 +366,7 @@ src/
 │   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
 │   ├── lockfiles.ts          # JSONC + bun.lock / package-lock.json / pnpm-lock.yaml script flags
 │   ├── install-scripts.ts    # node_modules + lockfile install-script evidence
+│   ├── npm-registry.ts       # Opt-in npm packument client, version selection, metadata helpers
 │   ├── secrets.ts            # Provider signatures, Shannon entropy, placeholders/UUIDs, fixtures
 │   ├── config-values.ts      # Config line extractors (.env, JSON, YAML, TOML, INI, shell, Dockerfile, PEM)
 │   └── test-files.ts         # Test file heuristic, stem pairing, testPatterns
