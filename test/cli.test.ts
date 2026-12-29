@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { preprocessArgv } from "../src/cli.js";
+import { getRule } from "../src/rules/registry.js";
 import type { RunReport } from "../src/types.js";
 import { createRepo, runCli } from "./helpers/git-repo.js";
 
@@ -496,6 +497,7 @@ describe("CLI: rules and explain commands", () => {
         "deps/unpinned-or-suspicious",
         "deps/lockfile-drift",
         "security/unsafe-sink",
+        "security/hardcoded-secret",
         "scope/sensitive-zone",
         "scope/blast-radius",
         "tests/missing-test-update",
@@ -503,6 +505,11 @@ describe("CLI: rules and explain commands", () => {
         "types/type-escape",
       ]);
       expect(parsed.rules.find((r) => r.id === "security/unsafe-sink")).toMatchObject({
+        severity: "error",
+        defaultSeverity: "error",
+        category: "Security",
+      });
+      expect(parsed.rules.find((r) => r.id === "security/hardcoded-secret")).toMatchObject({
         severity: "error",
         defaultSeverity: "error",
         category: "Security",
@@ -575,9 +582,12 @@ describe("CLI: rules and explain commands", () => {
       expect(unknown.status).toBe(2);
       expect(unknown.stderr).toContain('Unknown rule id "nope/rule"');
 
-      const notYet = runCli(repo.dir, ["explain", "security/hardcoded-secret"]);
-      expect(notYet.status).toBe(2);
-      expect(notYet.stderr).toContain("not available in this build yet");
+      // Every rule id in the schema now has a registered rule implementation.
+      for (const rule of (JSON.parse(
+        runCli(repo.dir, ["rules", "--format", "json"]).stdout,
+      ) as { rules: Array<{ id: string }> }).rules) {
+        expect(getRule(rule.id)).toBeDefined();
+      }
 
       const missingArg = runCli(repo.dir, ["explain"]);
       expect(missingArg.status).toBe(2);

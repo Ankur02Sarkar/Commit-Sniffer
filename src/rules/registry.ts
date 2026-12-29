@@ -4,6 +4,7 @@ import { depsUnpinnedSuspiciousRule } from "./deps-unpinned-suspicious.js";
 import { envUndeclaredRule } from "./env-undeclared.js";
 import { blastRadiusRule } from "./scope-blast-radius.js";
 import { scopeSensitiveZoneRule } from "./scope-sensitive-zone.js";
+import { securityHardcodedSecretRule } from "./security-hardcoded-secret.js";
 import { securityUnsafeSinkRule } from "./security-unsafe-sink.js";
 import { testsMissingTestUpdateRule } from "./tests-missing-test-update.js";
 import { testsSabotageRule } from "./tests-sabotage.js";
@@ -17,6 +18,7 @@ export const BUILTIN_RULES: RuleDefinition[] = [
   depsUnpinnedSuspiciousRule,
   depsLockfileDriftRule,
   securityUnsafeSinkRule,
+  securityHardcodedSecretRule,
   scopeSensitiveZoneRule,
   blastRadiusRule,
   testsMissingTestUpdateRule,

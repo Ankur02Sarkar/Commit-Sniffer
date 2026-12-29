@@ -81,6 +81,7 @@ Every rule has a unique ID, default severity (`error` | `warn` | `off`), and a d
 | `deps/unpinned-or-suspicious` | Supply Chain | `warn` | Wildcard (`*`, `latest`, `1.x`), git URL, or non-allowlisted dependencies added in the pre-commit. |
 | `deps/lockfile-drift` | Supply Chain | `error` | `package.json` dependency changes without updating `bun.lock`, `package-lock.json`, or `pnpm-lock.yaml`. |
 | `security/unsafe-sink` | Security | `error` | New XSS (`dangerouslySetInnerHTML`, `.innerHTML`/`.outerHTML`, `document.write`), code-execution (`eval`, `Function`, string `setTimeout`/`setInterval`), command-injection (`exec`, `execSync`, `Bun.spawn`, `Bun.$`) and SQL-injection sinks. |
+| `security/hardcoded-secret` | Security | `error` | Known provider tokens (AWS, GitHub, Stripe, OpenAI, Anthropic, Slack, PEM keys) and high-entropy strings assigned to sensitive identifiers or config keys. |
 | `scope/sensitive-zone` | Governance | `warn` | Edits to protected paths (`scope.sensitiveZones`) without a matching test update or explicit acknowledgement. |
 | `scope/blast-radius` | Governance | `warn` | Pre-commit exceeds configured file spread or added-line thresholds (classic agent runaway edit). |
 | `tests/missing-test-update` | Quality | `warn` | Logic modified in critical modules without a corresponding test file change in the same pre-commit. |
@@ -115,6 +116,11 @@ All dependency rules compare every touched `package.json` (root or workspace) ag
   * Code execution: `eval(...)` (incl. `globalThis`/`window`), `Function(...)`/`new Function(...)`, `setTimeout`/`setInterval` with a string or template first argument
   * Command injection: `exec`/`execSync`/`Bun.spawn`/`Bun.spawnSync`/`Bun.$` when the command argument interpolates values (template literals, string concatenation, or arrays/objects containing them)
   * SQL injection: interpolated template literals passed to `.query(...)`, `.execute(...)`, or `.raw(...)`, unless using a recognized safe SQL tag (`sql`, `*.sql` such as `Prisma.sql`, `sqltag`)
+* **`security/hardcoded-secret`** runs a two-stage scanner over added lines and redacts secret values in finding excerpts (`[REDACTED]`):
+  * **Known provider signatures**: AWS access key IDs (`AKIA…`, `ASIA…`, …), GitHub tokens (`ghp_`, `gho_`, `github_pat_`, …), Stripe live keys (`sk_live_`, `rk_live_`) and webhook secrets (`whsec_`), Anthropic (`sk-ant-`), OpenAI (`sk-proj-`, `sk-svcacct-`, `sk-…`), Slack tokens (`xoxb-`…) and webhook URLs, and PEM private key headers (`-----BEGIN … PRIVATE KEY-----`). Applies to any added line in JS/TS files (including comments and interpolated templates) and parsed config values.
+  * **High-entropy values**: strings of at least 20 token-shaped characters (`A-Za-z0-9+/=_-`) containing both letters and digits, Shannon entropy ≥ 3.5, assigned to sensitive identifiers/keys containing `secret`, `token`, `apiKey`, `password`, `privateKey` (or `passwd`). Assignment forms recognized: variable declarations, assignments (`config.token = …`, `obj["password"] = …`), object/class properties, default parameters, and JSX attributes. Applies to JS/TS string literals and config file values.
+  * **Ignored**: UUIDs, placeholder strings (`example`, `dummy`, `xxx`, `your_key_here`, `placeholder`, `change_me`, …), test files for the entropy stage (provider signatures still match in test files), and test fixture directories/files (`fixtures/`, `__fixtures__/`, `testdata/`, `*.fixture.*`) for all checks.
+  * **Config formats scanned**: `.env*` / dotenv, JSON, YAML, TOML, INI/properties/conf/cfg, shell scripts (`.sh`, `.bash`, `.zsh`, `.envrc`), Dockerfiles, and `.pem`/`.key` files. Lockfiles are skipped.
 * **`tests/test-sabotage`** flags newly added `test.skip`/`it.skip`/`describe.skip`, `.only`, `test.todo`, `xit`/`xtest`/`xdescribe` (plus `xcontext`/`xspecify`); `expect(...)`/`assert.*` assertions removed from test files without any new assertions added; and `@ts-nocheck`, `@ts-ignore`, `eslint-disable`, or `biome-ignore` comments without a justification (`-- reason` or `: reason`; `@ts-*` also accept trailing text).
 
 ### Governance, test pairing and type escapes
@@ -239,6 +245,8 @@ src/
 │   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
 │   ├── lockfiles.ts          # JSONC + bun.lock / package-lock.json / pnpm-lock.yaml script flags
 │   ├── install-scripts.ts    # node_modules + lockfile install-script evidence
+│   ├── secrets.ts            # Provider signatures, Shannon entropy, placeholders/UUIDs, fixtures
+│   ├── config-values.ts      # Config line extractors (.env, JSON, YAML, TOML, INI, shell, Dockerfile, PEM)
 │   └── test-files.ts         # Test file heuristic, stem pairing, testPatterns
 ├── git/
 │   ├── exec.ts               # git subprocess wrapper
@@ -254,6 +262,7 @@ src/
 │   ├── deps-lockfile-drift.ts
 │   ├── env-undeclared.ts     # env/undeclared-var rule
 │   ├── security-unsafe-sink.ts # security/unsafe-sink rule
+│   ├── security-hardcoded-secret.ts # security/hardcoded-secret rule
 │   ├── scope-sensitive-zone.ts # scope/sensitive-zone rule
 │   ├── scope-blast-radius.ts # scope/blast-radius rule
 │   ├── tests-missing-test-update.ts # tests/missing-test-update rule
