@@ -45,6 +45,8 @@ export interface ScopeConfig {
   maxFiles: number;
   maxLinesAdded: number;
   sensitiveZones: SensitiveZone[];
+  /** Extra globs whose touched files count as matching test updates. */
+  testPatterns: string[];
 }
 
 export interface ResolvedConfig {
@@ -65,6 +67,7 @@ export interface UserConfig {
   scope?: {
     maxFiles?: number;
     maxLinesAdded?: number;
+    testPatterns?: string[];
     sensitiveZones?: Array<{
       name: string;
       pattern: string;
@@ -145,6 +148,7 @@ export const RawConfigSchema = z
       .object({
         maxFiles: z.number().int().positive().optional(),
         maxLinesAdded: z.number().int().positive().optional(),
+        testPatterns: z.array(z.string()).optional(),
         sensitiveZones: z.array(SensitiveZoneInputSchema).optional(),
       })
       .strict()
@@ -182,6 +186,7 @@ export function resolveConfig(raw?: RawConfig): ResolvedConfig {
     scope: {
       maxFiles: r.scope?.maxFiles ?? 25,
       maxLinesAdded: r.scope?.maxLinesAdded ?? 800,
+      testPatterns: r.scope?.testPatterns ? [...r.scope.testPatterns] : [],
       sensitiveZones: r.scope?.sensitiveZones
         ? r.scope.sensitiveZones.map((zone) => ({
             name: zone.name,

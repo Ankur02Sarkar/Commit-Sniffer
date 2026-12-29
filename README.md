@@ -81,8 +81,11 @@ Every rule has a unique ID, default severity (`error` | `warn` | `off`), and a d
 | `deps/unpinned-or-suspicious` | Supply Chain | `warn` | Wildcard (`*`, `latest`, `1.x`), git URL, or non-allowlisted dependencies added in the pre-commit. |
 | `deps/lockfile-drift` | Supply Chain | `error` | `package.json` dependency changes without updating `bun.lock`, `package-lock.json`, or `pnpm-lock.yaml`. |
 | `security/unsafe-sink` | Security | `error` | New XSS (`dangerouslySetInnerHTML`, `.innerHTML`/`.outerHTML`, `document.write`), code-execution (`eval`, `Function`, string `setTimeout`/`setInterval`), command-injection (`exec`, `execSync`, `Bun.spawn`, `Bun.$`) and SQL-injection sinks. |
+| `scope/sensitive-zone` | Governance | `warn` | Edits to protected paths (`scope.sensitiveZones`) without a matching test update or explicit acknowledgement. |
 | `scope/blast-radius` | Governance | `warn` | Pre-commit exceeds configured file spread or added-line thresholds (classic agent runaway edit). |
+| `tests/missing-test-update` | Quality | `warn` | Logic modified in critical modules without a corresponding test file change in the same pre-commit. |
 | `tests/test-sabotage` | Quality | `error` | Newly introduced `.skip`/`.only`/`todo`/`xit`/`xtest`/`xdescribe`, removed assertions with no new ones added, and unexplained `@ts-nocheck`/`@ts-ignore`/`eslint-disable`/`biome-ignore` directives. |
+| `types/type-escape` | Quality | `warn` | New `as any`, `<any>`, explicit `any` annotations, and `@ts-ignore`/`@ts-expect-error` comments without an explanatory reason. |
 
 Run `commit-sniffer rules` to list rules and their effective severities, and `commit-sniffer explain <rule-id>` for docs and remediation advice.
 
@@ -114,6 +117,15 @@ All dependency rules compare every touched `package.json` (root or workspace) ag
   * SQL injection: interpolated template literals passed to `.query(...)`, `.execute(...)`, or `.raw(...)`, unless using a recognized safe SQL tag (`sql`, `*.sql` such as `Prisma.sql`, `sqltag`)
 * **`tests/test-sabotage`** flags newly added `test.skip`/`it.skip`/`describe.skip`, `.only`, `test.todo`, `xit`/`xtest`/`xdescribe` (plus `xcontext`/`xspecify`); `expect(...)`/`assert.*` assertions removed from test files without any new assertions added; and `@ts-nocheck`, `@ts-ignore`, `eslint-disable`, or `biome-ignore` comments without a justification (`-- reason` or `: reason`; `@ts-*` also accept trailing text).
 
+### Governance, test pairing and type escapes
+
+* **`scope/sensitive-zone`** matches every touched file against `scope.sensitiveZones` globs (`{ name, pattern, requireTests }`) and ignores test files themselves:
+  * `requireTests: true` (default) — needs a paired test update in the same pre-commit: a test file sharing the source stem (`foo.ts` ↔ `foo.test.ts`, `foo.spec.ts`, `__tests__/foo.test.ts`, `tests/foo.test.ts`, …) or any touched file matching `scope.testPatterns`. Otherwise warns `Modified sensitive zone [Name] without a matching test update`.
+  * `requireTests: false` — tests do not clear it; every edit warns `Modified sensitive zone [Name] without an explicit acknowledgement`.
+  * Findings are anchored at `1:1` and span the whole file, so a `// commit-sniffer-ignore-next-line scope/sensitive-zone -- reason` comment placed anywhere in the file acknowledges the edit.
+* **`tests/missing-test-update`** treats as critical (a) non-test JS/TS files in a `requireTests: true` sensitive zone and (b) any non-test source file that already has a paired test file in the repository (`git ls-files`, including `tests/`, `__tests__/`, `*.spec.*`). It warns when no paired test update or `scope.testPatterns` file is touched in the same pre-commit. A sensitive module with an existing test can trigger both `scope/sensitive-zone` and `tests/missing-test-update`; use `--only`/`--skip` or severity overrides to run just one.
+* **`types/type-escape`** flags `as any`, `<any>value`, every explicit `any` type usage (`: any`, `Array<any>`, return types, interface fields), and `@ts-ignore`/`@ts-expect-error` comments without an explanatory reason (trailing text after the directive, optionally after `--` or `:`). `@ts-ignore` without a reason is also flagged by `tests/test-sabotage`; combine or skip rules as preferred.
+
 ## Inline suppressions
 
 Suppress a finding on the immediately following line:
@@ -125,6 +137,7 @@ return <div dangerouslySetInnerHTML={{ __html: cleanHtml }} />;
 
 * Omit rule IDs (or use `*`) to suppress every rule on the next line; use `security/*` to target a category.
 * For multi-line findings, the directive also applies when its target line falls anywhere inside the finding's node span (for example, on the line before a multi-line `db.execute(...)` call or before its template argument).
+* File-level findings (`scope/sensitive-zone`, `tests/missing-test-update`) span the whole file, so a directive placed anywhere in the file acknowledges them.
 * Directives without a `-- reason` still suppress, but under `--strict` they emit a `suppression/no-reason` warning and fail the run.
 
 ## Configuration
@@ -167,6 +180,7 @@ export default defineConfig({
   scope: {
     maxFiles: 25,
     maxLinesAdded: 800,
+    testPatterns: [], // extra globs (e.g. ["e2e/**"]) that count as matching test updates
     sensitiveZones: [
       { name: "Authentication", pattern: "src/auth/**", requireTests: true },
       { name: "Billing", pattern: "src/billing/**", requireTests: true },
@@ -225,21 +239,26 @@ src/
 │   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
 │   ├── lockfiles.ts          # JSONC + bun.lock / package-lock.json / pnpm-lock.yaml script flags
 │   ├── install-scripts.ts    # node_modules + lockfile install-script evidence
-│   └── test-files.ts         # Test file path heuristic
+│   └── test-files.ts         # Test file heuristic, stem pairing, testPatterns
 ├── git/
 │   ├── exec.ts               # git subprocess wrapper
+│   ├── repo-files.ts         # git ls-files listing for existing paired tests
 │   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree
 ├── rules/
 │   ├── types.ts              # RuleDefinition / RuleContext
 │   ├── registry.ts           # Built-in rule registry
+│   ├── file-finding.ts       # File-level finding helper (1:1 whole-file span)
 │   ├── deps-common.ts        # Shared dependency finding location helper
 │   ├── deps-install-script.ts
 │   ├── deps-unpinned-suspicious.ts
 │   ├── deps-lockfile-drift.ts
 │   ├── env-undeclared.ts     # env/undeclared-var rule
 │   ├── security-unsafe-sink.ts # security/unsafe-sink rule
+│   ├── scope-sensitive-zone.ts # scope/sensitive-zone rule
+│   ├── scope-blast-radius.ts # scope/blast-radius rule
+│   ├── tests-missing-test-update.ts # tests/missing-test-update rule
 │   ├── tests-sabotage.ts     # tests/test-sabotage rule
-│   └── scope-blast-radius.ts # scope/blast-radius rule
+│   └── types-type-escape.ts  # types/type-escape rule
 └── reporters/
     ├── pretty.ts
     ├── compact.ts

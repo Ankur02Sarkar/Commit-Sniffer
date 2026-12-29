@@ -496,8 +496,11 @@ describe("CLI: rules and explain commands", () => {
         "deps/unpinned-or-suspicious",
         "deps/lockfile-drift",
         "security/unsafe-sink",
+        "scope/sensitive-zone",
         "scope/blast-radius",
+        "tests/missing-test-update",
         "tests/test-sabotage",
+        "types/type-escape",
       ]);
       expect(parsed.rules.find((r) => r.id === "security/unsafe-sink")).toMatchObject({
         severity: "error",
@@ -507,6 +510,21 @@ describe("CLI: rules and explain commands", () => {
       expect(parsed.rules.find((r) => r.id === "tests/test-sabotage")).toMatchObject({
         severity: "error",
         defaultSeverity: "error",
+        category: "Quality",
+      });
+      expect(parsed.rules.find((r) => r.id === "scope/sensitive-zone")).toMatchObject({
+        severity: "warn",
+        defaultSeverity: "warn",
+        category: "Governance",
+      });
+      expect(parsed.rules.find((r) => r.id === "tests/missing-test-update")).toMatchObject({
+        severity: "warn",
+        defaultSeverity: "warn",
+        category: "Quality",
+      });
+      expect(parsed.rules.find((r) => r.id === "types/type-escape")).toMatchObject({
+        severity: "warn",
+        defaultSeverity: "warn",
         category: "Quality",
       });
       expect(parsed.rules.find((r) => r.id === "scope/blast-radius")).toMatchObject({
