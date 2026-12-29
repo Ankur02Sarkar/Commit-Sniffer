@@ -548,4 +548,4 @@ bun run build
 
 ## License
 
-MIT © [Your Name]
+MIT © Ankur Sarkar

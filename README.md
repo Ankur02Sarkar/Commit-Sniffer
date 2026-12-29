@@ -492,6 +492,23 @@ bench/
 └── benchmark.ts              # Cold/warm monorepo benchmark suite (`bun run bench`)
 ```
 
+## Releasing
+
+Release verification runs the same checks as the CI `pack` job and never publishes:
+
+```bash
+bun run typecheck        # bun check
+bun test                 # unit + git-fixture integration tests
+bun run release:verify   # npm pack (prepack builds) -> inspect tarball -> extract -> smoke CLI + library
+bun run release:dry-run  # npm publish --dry-run --access public --ignore-scripts
+```
+
+- **`prepack`** runs `bun run build`, so `npm pack` always ships a fresh `dist/`.
+- **`prepublishOnly`** runs typecheck, tests and build before any real publish.
+- **`release:verify`** (`scripts/verify-release.ts`) validates `package.json` metadata, runs `npm pack --json`, checks the tarball contains only publishable files (`dist/`, `README.md`, `LICENSE`, `package.json`; no `src/`, `test/`, `bench/`, `scripts/`, lockfiles, or repo files), verifies executable mode and required entrypoints, extracts the tarball, then smoke-tests the packaged `dist/cli.js` and `dist/index.js` against a throwaway Git repository using the installed runtime dependencies. Pass `--skip-smoke`, `--keep` or `--json` as needed.
+- **CI** (`.github/workflows/ci.yml`) runs typecheck, tests, build and Node CLI smoke tests on Node 20, 22 and 24 with Bun 1.4.5, then a package job runs `release:verify` and `npm publish --dry-run`.
+- **Publishing** is manual only via the `Release` GitHub Actions workflow (`workflow_dispatch`, default mode `dry-run`). Choose mode `publish` to run `npm publish --access public --provenance`; configure an `NPM_TOKEN` repository secret (the workflow requests `id-token: write` for provenance). Nothing publishes on push or release events.
+
 ## License
 
-MIT
+MIT © 2026 Ankur Sarkar. See [LICENSE](./LICENSE).

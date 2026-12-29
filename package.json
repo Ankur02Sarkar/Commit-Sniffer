@@ -2,6 +2,28 @@
   "name": "commit-sniffer",
   "version": "0.5.0",
   "description": "Deterministic pre-commit, CI, and AI-agent policy gate for files about to be committed",
+  "license": "MIT",
+  "author": "Ankur Sarkar",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ankur02Sarkar/Commit-Sniffer.git"
+  },
+  "homepage": "https://github.com/Ankur02Sarkar/Commit-Sniffer#readme",
+  "bugs": {
+    "url": "https://github.com/Ankur02Sarkar/Commit-Sniffer/issues"
+  },
+  "keywords": [
+    "pre-commit",
+    "git-hooks",
+    "static-analysis",
+    "policy-gate",
+    "ai-agents",
+    "ast",
+    "sarif",
+    "supply-chain",
+    "security",
+    "typescript"
+  ],
   "type": "module",
   "bin": {
     "commit-sniffer": "./dist/cli.js"
@@ -26,7 +48,11 @@
     "test": "bun test",
     "bench": "bun run bench/benchmark.ts",
     "typecheck": "bun check",
-    "prepublishOnly": "bun run typecheck && bun run test && bun run build"
+    "prepack": "bun run build",
+    "prepublishOnly": "bun run typecheck && bun run test && bun run build",
+    "release:verify": "bun run scripts/verify-release.ts",
+    "release:dry-run": "npm publish --dry-run --access public --ignore-scripts",
+    "release:pack": "npm pack"
   },
   "dependencies": {
     "cac": "^7.1.1",
