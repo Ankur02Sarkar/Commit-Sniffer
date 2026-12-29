@@ -94,4 +94,32 @@ export interface ResolvedCustomRule {
   category: string;
   matchFiles: string[];
   check: CustomRuleCheck;
+  /** Set when the rule was contributed by an enabled plugin/pack. */
+  pluginId?: string;
+}
+
+/**
+ * A plugin (framework pack) bundles related rules plus additive ignore globs.
+ * Built-in packs: `nextjs`, `drizzle`, `cloudflare-workers` (also accepted by
+ * those aliases as strings in `plugins`).
+ */
+export interface PluginDefinition {
+  /** Unique plugin identifier, e.g. `nextjs`. */
+  id: string;
+  description?: string;
+  version?: string;
+  /** Extra ignore globs appended to the resolved config ignore list. */
+  ignore?: string[];
+  /** Rules contributed by the plugin (same shape as customRules entries). */
+  rules: CustomRuleConfig[];
+}
+
+/** Normalized plugin metadata as resolved from user configuration. */
+export interface ResolvedPlugin {
+  id: string;
+  description: string;
+  version?: string;
+  ignore: string[];
+  /** IDs of the rules contributed by this plugin (in declaration order). */
+  ruleIds: string[];
 }

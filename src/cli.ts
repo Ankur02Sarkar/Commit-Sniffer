@@ -250,6 +250,7 @@ async function runRules(options: Record<string, unknown>): Promise<void> {
     category: string;
     description: string;
     custom?: boolean;
+    plugin?: string;
   }> = BUILTIN_RULES.map((rule) => {
     const severity = effectiveSeverity(config, rule.id, rule.defaultSeverity);
     return {
@@ -268,6 +269,7 @@ async function runRules(options: Record<string, unknown>): Promise<void> {
       category: custom.category,
       description: custom.description,
       custom: true,
+      ...(custom.pluginId !== undefined ? { plugin: custom.pluginId } : {}),
     });
   }
 

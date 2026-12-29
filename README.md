@@ -84,7 +84,7 @@ Output Options:
 * **Docker Compose** — `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, or `compose.yaml`; included in `env.sources`
 * **Cloudflare Wrangler** — `wrangler.toml`, `wrangler.json`, or `wrangler.jsonc`; included in `env.sources`
 
-Existing env example files (`.env.example`, `.env.sample`, `.env.template`) are carried into `env.sources` (`.env.example` is always included). Refuses to overwrite an existing `commit-sniffer.config.ts` unless `--force` is passed.
+Existing env example files (`.env.example`, `.env.sample`, `.env.template`) are carried into `env.sources` (`.env.example` is always included). Detected Next.js, Drizzle and Wrangler tooling also enables the matching framework packs in the generated `plugins` array. Refuses to overwrite an existing `commit-sniffer.config.ts` unless `--force` is passed.
 
 ## What it checks
 
@@ -235,6 +235,9 @@ export default defineConfig({
       },
     }),
   ],
+
+  // Framework packs: built-in names/aliases or definePlugin({...}) definitions
+  plugins: ["nextjs", "drizzle"],
 });
 ```
 
@@ -248,6 +251,55 @@ Custom rules live in the `customRules` array of a `.ts` / `.mjs` config (use `de
 * **Findings** — Return objects with at least `message`; optional `file`, `line`, `column`, `endLine`, `suggestion`, `excerpt`, and per-finding `severity`. Return `file: hit.file` when using `findAddedCalls` across files (findings without `file` are repository-level).
 * **Severity & filtering** — `config.rules[<custom-id>]` overrides the rule's own `severity`; `"off"` disables it. `--only`/`--skip`, `--strict`, inline `// commit-sniffer-ignore-next-line <custom-id> -- reason` suppressions, `--agent`, and `rules`/`explain` all work with custom rule IDs.
 * **Validation** — Malformed custom rules (missing `check` function, duplicate/built-in/reserved IDs, non-array `matchFiles`, unknown `rules` keys) fail config validation with exit code 2. JSON configs cannot define functions, so declaring `customRules` there is rejected.
+
+## Framework packs & plugins
+
+Plugins bundle related rules and additional ignore globs. Enable built-in packs by name or alias in `plugins` (works in JSON configs and `commit-sniffer init` output), or register your own via `definePlugin` in a TS/MJS config:
+
+```ts
+import { defineConfig, definePlugin, defineRule } from "commit-sniffer";
+
+export default defineConfig({
+  plugins: [
+    "nextjs", // or nextjsPlugin()
+    definePlugin({
+      id: "acme",
+      description: "Acme policy pack",
+      version: "1.0.0",
+      ignore: ["**/generated/**"],
+      rules: [
+        defineRule({
+          id: "acme/no-foo",
+          severity: "warn",
+          description: "Avoid foo()",
+          category: "Acme",
+          check(ctx) {
+            return ctx.findAddedCalls("foo").map((hit) => ({
+              file: hit.file,
+              line: hit.line,
+              message: "Avoid foo()",
+            }));
+          },
+        }),
+      ],
+    }),
+  ],
+  rules: { "acme/no-foo": "error" },
+});
+```
+
+### Built-in packs
+
+| Plugin (`plugins: [...]`) | Aliases | Extra ignores | Rules |
+| :--- | :--- | :--- | :--- |
+| `nextjs` | `next`, `next.js` | `**/.next/**` | `next/client-secret-env` — server-only `process.env` reads in `"use client"` files (`NEXT_PUBLIC_*` and `NODE_ENV` ignored)<br>`next/async-client-component` — async exports in `"use client"` files |
+| `drizzle` | `drizzle-orm` | `**/drizzle/meta/**` | `drizzle/immutable-migration` — modified or deleted existing `drizzle/**/*.sql` migrations (new migrations allowed)<br>`drizzle/destructive-migration` — `DROP TABLE`/`DROP COLUMN`/`DROP DATABASE`/`DROP SCHEMA`, `TRUNCATE`, `DELETE FROM` on added SQL lines (comments/strings ignored) |
+| `cloudflare-workers` | `cloudflare`, `workers`, `cf-workers`, `cloudflare_workers` | `**/.wrangler/**` | `cloudflare/no-node-builtins` — `fs`, `child_process`, `net`, `tls`, `worker_threads`, etc. imports/import()/require() (skipped when Wrangler enables `nodejs_compat`)<br>`cloudflare/wrangler-compatibility-date` — touched `wrangler.toml`/`wrangler.json`/`wrangler.jsonc` without `compatibility_date` |
+
+* **Plugin definitions** — `{ id, description?, version?, ignore?, rules }`; each rule has the same shape as `customRules` (`id`, `severity`, `description`, `docs`, `category`, `matchFiles`, `check(ctx)`).
+* **Defaults & overrides** — Plugin rules default their category to the plugin id (built-ins set their own); plugin rule default severities appear in resolved `config.rules` and can be overridden or turned `"off"` there. Plugin ignores are appended to the config ignore list (deduped).
+* **Validation** — Unknown plugin names, duplicate plugins (aliases included), plugin rules missing `check`, and plugin rule IDs that conflict with built-in rules, reserved `suppression/no-reason`, custom rules, or other plugin rules fail configuration with exit code 2.
+* **CLI / API** — Plugin rules work with `--only`/`--skip`, `--strict`, inline suppressions, `rules` (JSON rows include `"plugin": "<id>"` and `"custom": true`), and `explain <rule-id>`. Library exports: `definePlugin`, `nextjsPlugin`, `drizzlePlugin`, `cloudflareWorkersPlugin`, `getBuiltinPlugin`, `listBuiltinPlugins`, `canonicalPluginId`, `BUILTIN_PLUGINS`, `BUILTIN_PLUGIN_IDS`.
 
 ## Library API
 
@@ -297,8 +349,9 @@ console.log(formatReport("pretty", report, { color: false, quiet: false }));
 Exports include:
 
 * `runPreCommit(options)` (options: `cwd`, `target`, `files`, `configPath`, `config`, `strict`, `only`, `skip`, `maxFiles`, `network`, `noCache`) → `RunReport`.
-* `defineConfig`, `defineRule`, `loadConfig`, `parseUserConfig`, `resolveConfig`, config defaults/types.
+* `defineConfig`, `defineRule`, `definePlugin`, `loadConfig`, `parseUserConfig`, `resolveConfig`, config defaults/types.
 * `listRules`, `getRule`, `BUILTIN_RULES`, `findAddedCallsInFiles`, `createCallMatcher`, `parseSource`, `createFileParser`, `LineIndex`.
+* Framework packs: `nextjsPlugin`, `drizzlePlugin`, `cloudflareWorkersPlugin`, `getBuiltinPlugin`, `listBuiltinPlugins`, `canonicalPluginId`, `BUILTIN_PLUGINS`, `BUILTIN_PLUGIN_IDS`, and plugin types.
 * `formatReport` (plus `formatSarif` / `formatMarkdown`) with `OUTPUT_FORMATS`, `isOutputFormat`, `ReportOptions`, `OutputFormat`.
 * `initConfig`, `detectRepoTooling`, `detectedToolLabels`, `renderInitialConfig` and their types.
 * Error classes `CommitSnifferError`, `ConfigError`, `GitError`, `UsageError`, and all report/config/rule types.
@@ -347,7 +400,7 @@ bun run build       # Build dist/cli.js, dist/index.js and .d.ts files
 ```text
 src/
 ├── cli.ts                    # CLI entrypoint (cac)
-├── index.ts                  # Public library exports (defineConfig, defineRule, runPreCommit, loadConfig, formatReport, initConfig, types)
+├── index.ts                  # Public library exports (defineConfig, definePlugin, runPreCommit, loadConfig, formatReport, initConfig, packs, types)
 ├── engine.ts                 # Rule selection, execution, suppressions, policy evaluation, report building
 ├── init.ts                   # Repo tooling detection and commit-sniffer.config.ts generation
 ├── types.ts                  # Core types (PreCommitFile, Finding, RunReport, ...)
@@ -358,9 +411,15 @@ src/
 │   ├── queries.ts            # Reusable AST matchers (env reads, static strings, property keys)
 │   └── suppressions.ts       # Inline ignore directive parsing and matching
 ├── config/
-│   ├── schema.ts             # Zod schema, defaults, custom rule validation and rule catalog
+│   ├── schema.ts             # Zod schema, defaults, custom/plugin validation and rule catalog
 │   ├── loader.ts             # Loads .ts / .mjs / .json configs via jiti
-│   └── define.ts             # defineConfig / defineRule helpers
+│   └── define.ts             # defineConfig / defineRule / definePlugin helpers
+├── plugins/
+│   ├── registry.ts           # Built-in plugin registry, aliases and factories
+│   └── packs/
+│       ├── nextjs.ts         # Next.js App Router pack
+│       ├── drizzle.ts        # Drizzle migration safety pack
+│       └── cloudflare-workers.ts # Cloudflare Workers pack
 ├── context/
 │   ├── env-sources.ts        # .env / compose / wrangler / Zod env declaration extractors
 │   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
@@ -375,7 +434,7 @@ src/
 │   ├── repo-files.ts         # git ls-files listing for existing paired tests
 │   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree
 ├── rules/
-│   ├── types.ts              # RuleDefinition / RuleContext / CustomRuleConfig
+│   ├── types.ts              # RuleDefinition / RuleContext / CustomRuleConfig / PluginDefinition
 │   ├── registry.ts           # Built-in rule registry
 │   ├── find-added-calls.ts   # ctx.findAddedCalls: callee matching on added lines
 │   ├── file-finding.ts       # File-level finding helper (1:1 whole-file span)

@@ -137,6 +137,17 @@ export function renderInitialConfig(detected: RepoDetection): string {
   lines.push('    // "security/hardcoded-secret": "error",');
   lines.push("  },");
   lines.push("");
+  const plugins: string[] = [];
+  if (detected.next) plugins.push("nextjs");
+  if (detected.drizzle) plugins.push("drizzle");
+  if (detected.wrangler) plugins.push("cloudflare-workers");
+  lines.push(
+    plugins.length > 0
+      ? "  // Framework packs enabled for the detected tooling"
+      : "  // Framework packs (nextjs, drizzle, cloudflare-workers)",
+  );
+  lines.push(`  plugins: [${plugins.map((plugin) => JSON.stringify(plugin)).join(", ")}],`);
+  lines.push("");
   lines.push("  // Env declaration files used as ground truth");
   lines.push("  env: {");
   lines.push("    sources: [");

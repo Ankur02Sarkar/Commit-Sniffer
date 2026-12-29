@@ -15,7 +15,7 @@ const NO_COLOR = { color: false, quiet: false };
 
 function sampleReport(overrides: Partial<RunReport> = {}): RunReport {
   return {
-    version: "0.3.0",
+    version: "0.4.0",
     mode: "pre-commit",
     strict: false,
     ok: false,
@@ -78,7 +78,7 @@ function sampleReport(overrides: Partial<RunReport> = {}): RunReport {
 
 function cleanReport(overrides: Partial<RunReport> = {}): RunReport {
   return {
-    version: "0.3.0",
+    version: "0.4.0",
     mode: "pre-commit",
     strict: false,
     ok: true,
@@ -123,8 +123,8 @@ describe("SARIF reporter", () => {
     expect(sarif.runs).toHaveLength(1);
     const run = sarif.runs[0]!;
     expect(run.tool.driver.name).toBe("commit-sniffer");
-    expect(run.tool.driver.version).toBe("0.3.0");
-    expect(run.tool.driver.semanticVersion).toBe("0.3.0");
+    expect(run.tool.driver.version).toBe("0.4.0");
+    expect(run.tool.driver.semanticVersion).toBe("0.4.0");
     expect(run.columnKind).toBe("utf16CodeUnits");
     expect(run.invocations).toEqual([{ executionSuccessful: true }]);
 
@@ -266,7 +266,7 @@ describe("Markdown reporter", () => {
     expect(lines[0]).toBe("## commit-sniffer report");
     expect(lines[1]).toBe("");
     expect(lines[2]).toBe(
-      "**✖ 3 errors, 3 warnings** · exit 1 · mode: `pre-commit` · 2 files · commit-sniffer v0.3.0",
+      "**✖ 3 errors, 3 warnings** · exit 1 · mode: `pre-commit` · 2 files · commit-sniffer v0.4.0",
     );
     expect(lines[3]).toBe("");
     expect(lines[4]).toBe("| Severity | Rule | Location | Message |");
@@ -294,7 +294,7 @@ describe("Markdown reporter", () => {
       [
         "## commit-sniffer report",
         "",
-        "**✔ No policy violations** · exit 0 · mode: `pre-commit` · 1 file · commit-sniffer v0.3.0",
+        "**✔ No policy violations** · exit 0 · mode: `pre-commit` · 1 file · commit-sniffer v0.4.0",
       ].join("\n"),
     );
     expect(output).not.toContain("| Severity |");
@@ -461,7 +461,7 @@ describe("SARIF and Markdown via the CLI", () => {
       const agent = runCli(repo.dir, ["--agent", "--only", "security/unsafe-sink"]);
       expect(agent.status).toBe(1);
       expect(agent.stdout.trim().split("\n")).toHaveLength(1);
-      expect((JSON.parse(agent.stdout) as RunReport).version).toBe("0.3.0");
+      expect((JSON.parse(agent.stdout) as RunReport).version).toBe("0.4.0");
 
       const explicitSarif = runCli(repo.dir, [
         "--agent",

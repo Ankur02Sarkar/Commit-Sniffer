@@ -1,5 +1,5 @@
 // Public programmatic API for commit-sniffer.
-export { defineConfig, defineRule } from "./config/define.js";
+export { defineConfig, definePlugin, defineRule } from "./config/define.js";
 export { runPreCommit, type RunPreCommitOptions } from "./engine.js";
 export { VERSION } from "./version.js";
 
@@ -18,6 +18,19 @@ export {
 // Rules registry and AST utilities (useful in custom rules and integrations).
 export { BUILTIN_RULES, getRule, listRules } from "./rules/registry.js";
 export { createCallMatcher, findAddedCallsInFiles } from "./rules/find-added-calls.js";
+
+// Built-in framework plugin packs.
+export {
+  BUILTIN_PLUGINS,
+  BUILTIN_PLUGIN_IDS,
+  canonicalPluginId,
+  cloudflareWorkersPlugin,
+  drizzlePlugin,
+  getBuiltinPlugin,
+  listBuiltinPlugins,
+  nextjsPlugin,
+  type BuiltinPluginId,
+} from "./plugins/registry.js";
 export { LineIndex } from "./ast/line-index.js";
 export { createFileParser, parseSource } from "./ast/parser.js";
 
@@ -59,7 +72,9 @@ export type {
   AddedCallHit,
   CustomRuleCheck,
   CustomRuleConfig,
+  PluginDefinition,
   ResolvedCustomRule,
+  ResolvedPlugin,
   RuleContext,
   RuleDefinition,
 } from "./rules/types.js";

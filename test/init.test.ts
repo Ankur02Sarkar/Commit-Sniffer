@@ -136,6 +136,8 @@ describe("renderInitialConfig", () => {
     expect(content).toContain("// Detected tooling: none");
     expect(content).toContain("export default defineConfig({");
     expect(content).toContain("ignore: [],");
+    expect(content).toContain("// Framework packs (nextjs, drizzle, cloudflare-workers)");
+    expect(content).toContain("plugins: [],");
     expect(content).toContain('sources: [\n      ".env.example",\n    ],');
     expect(content).toContain('{ name: "DB Migrations", pattern: "drizzle/**", requireTests: false }');
     expect(content.endsWith("\n")).toBe(true);
@@ -161,6 +163,8 @@ describe("renderInitialConfig", () => {
       expect(content).toContain('"**/.next/**", // Next.js build output');
       expect(content).toContain('"docker-compose.yml",');
       expect(content).toContain("// Drizzle migrations");
+      expect(content).toContain("// Framework packs enabled for the detected tooling");
+      expect(content).toContain('plugins: ["nextjs", "drizzle"],');
     } finally {
       repo.cleanup();
     }
@@ -191,6 +195,7 @@ describe("initConfig", () => {
       expect(result.content).toContain("// Detected tooling: Next.js, Drizzle ORM, Docker Compose");
       expect(result.content).toContain('"**/.next/**"');
       expect(result.content).toContain('"compose.yaml"');
+      expect(result.content).toContain('plugins: ["nextjs", "drizzle"],');
 
       const loaded = await loadConfig({ cwd: repo.dir });
       expect(loaded.source).toContain("commit-sniffer.config.ts");
@@ -199,6 +204,16 @@ describe("initConfig", () => {
       expect(loaded.config.rules["security/hardcoded-secret"]).toBe("error");
       expect(loaded.config.scope.maxFiles).toBe(25);
       expect(loaded.config.scope.sensitiveZones.map((z) => z.pattern)).toContain("drizzle/**");
+      expect(loaded.config.plugins.map((p) => p.id)).toEqual(["nextjs", "drizzle"]);
+      expect(loaded.config.plugins.flatMap((p) => p.ruleIds)).toEqual([
+        "next/client-secret-env",
+        "next/async-client-component",
+        "drizzle/immutable-migration",
+        "drizzle/destructive-migration",
+      ]);
+      expect(loaded.config.rules["next/client-secret-env"]).toBe("error");
+      expect(loaded.config.rules["drizzle/destructive-migration"]).toBe("error");
+      expect(loaded.config.ignore).toContain("**/drizzle/meta/**");
     } finally {
       repo.cleanup();
     }
@@ -233,6 +248,24 @@ describe("initConfig", () => {
       expect(result.relativePath).toBe("config/sniffer.config.ts");
       expect(existsSync(join(repo.dir, "config/sniffer.config.ts"))).toBe(true);
       expect(result.content).toContain("defineConfig");
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  test("enables the cloudflare-workers pack when wrangler config is detected", async () => {
+    const repo = createRepo();
+    try {
+      repo.write("wrangler.toml", 'name = "demo"\ncompatibility_date = "2026-01-01"\n');
+      const result = await initConfig({ cwd: repo.dir });
+      expect(result.detected.wrangler).toBe(true);
+      expect(result.content).toContain('plugins: ["cloudflare-workers"],');
+      expect(result.content).toContain('"wrangler.toml",');
+
+      const loaded = await loadConfig({ cwd: repo.dir });
+      expect(loaded.config.plugins.map((p) => p.id)).toEqual(["cloudflare-workers"]);
+      expect(loaded.config.ignore).toContain("**/.wrangler/**");
+      expect(loaded.config.env.sources).toEqual([".env.example", "wrangler.toml"]);
     } finally {
       repo.cleanup();
     }
@@ -277,6 +310,7 @@ describe("commit-sniffer init CLI", () => {
       expect(content).toContain('import { defineConfig } from "commit-sniffer";');
       expect(content).toContain('"**/.next/**"');
       expect(content).toContain('"docker-compose.yml"');
+      expect(content).toContain('plugins: ["nextjs", "drizzle"],');
 
       const second = runCli(repo.dir, ["init"]);
       expect(second.status).toBe(2);
@@ -311,7 +345,7 @@ describe("commit-sniffer init CLI", () => {
       const rules = runCli(repo.dir, ["rules", "--format", "json"]);
       expect(rules.status).toBe(0);
       const parsed = JSON.parse(rules.stdout) as { version: string; rules: unknown[] };
-      expect(parsed.version).toBe("0.3.0");
+      expect(parsed.version).toBe("0.4.0");
       expect(parsed.rules).toHaveLength(11);
     } finally {
       repo.cleanup();

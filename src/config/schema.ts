@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { DEFAULT_NPM_REGISTRY } from "../context/npm-registry.js";
 import { ConfigError } from "../errors.js";
+import {
+  BUILTIN_PLUGIN_IDS,
+  canonicalPluginId,
+  getBuiltinPlugin,
+} from "../plugins/registry.js";
 import type {
   CustomRuleCheck,
   CustomRuleConfig,
+  PluginDefinition,
   ResolvedCustomRule,
+  ResolvedPlugin,
 } from "../rules/types.js";
 import type { Severity } from "../types.js";
 
@@ -59,18 +66,21 @@ export interface ScopeConfig {
 
 export interface ResolvedConfig {
   ignore: string[];
-  /** Effective severity overrides for built-in and custom rule IDs. */
+  /** Effective severity overrides for built-in, custom and plugin rule IDs. */
   rules: Record<string, Severity>;
   env: EnvConfig;
   deps: DepsConfig;
   scope: ScopeConfig;
+  /** All executable non-built-in rules: user customRules followed by plugin rules. */
   customRules: ResolvedCustomRule[];
+  /** Enabled plugins/framework packs and the rules they contributed. */
+  plugins: ResolvedPlugin[];
 }
 
 /** Configuration accepted from `commit-sniffer.config.ts` and friends. */
 export interface UserConfig {
   ignore?: string[];
-  /** Severity overrides for built-in rule IDs and any custom rule IDs declared in `customRules`. */
+  /** Severity overrides for built-in rule IDs, custom rule IDs, and plugin rule IDs. */
   rules?: Record<string, Severity>;
   env?: Partial<EnvConfig>;
   deps?: Partial<DepsConfig>;
@@ -85,6 +95,11 @@ export interface UserConfig {
     }>;
   };
   customRules?: CustomRuleConfig[];
+  /**
+   * Framework packs / plugins to enable: built-in ids or aliases (`nextjs`,
+   * `drizzle`, `cloudflare-workers`) or programmatic `definePlugin` definitions.
+   */
+  plugins?: Array<string | PluginDefinition>;
 }
 
 export const DEFAULT_IGNORE = [
@@ -129,6 +144,13 @@ const CustomRuleIdSchema = z
     message: "Custom rule id must not be empty or have leading/trailing whitespace",
   });
 
+const PluginIdSchema = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim() === value && value.trim() !== "", {
+    message: "Plugin id must not be empty or have leading/trailing whitespace",
+  });
+
 const CustomRuleInputSchema = z
   .object({
     id: CustomRuleIdSchema,
@@ -149,6 +171,17 @@ const CustomRuleInputSchema = z
       });
     }
   });
+
+/** Input shape for an inline plugin definition passed in `plugins`. */
+const PluginInputSchema = z
+  .object({
+    id: PluginIdSchema,
+    description: z.string().optional(),
+    version: z.string().optional(),
+    ignore: z.array(z.string()).optional(),
+    rules: z.array(CustomRuleInputSchema),
+  })
+  .strict();
 
 const CustomRulesSchema = z.array(CustomRuleInputSchema).superRefine((rules, ctx) => {
   const seen = new Set<string>();
@@ -217,23 +250,140 @@ export const RawConfigSchema = z
       .strict()
       .optional(),
     customRules: CustomRulesSchema.optional(),
+    plugins: z.array(z.union([z.string().min(1), PluginInputSchema])).optional(),
   })
   .strict()
   .superRefine((config, ctx) => {
-    if (config.rules === undefined) return;
-    const customIds = new Set((config.customRules ?? []).map((rule) => rule.id));
-    for (const id of Object.keys(config.rules)) {
-      if (id in RULE_DEFAULTS) continue;
-      if (customIds.has(id)) continue;
-      ctx.addIssue({
-        code: "custom",
-        path: ["rules", id],
-        message: `Unknown rule id "${id}"`,
+    const allowedRuleIds = new Set<string>(RULE_IDS);
+    for (const rule of config.customRules ?? []) allowedRuleIds.add(rule.id);
+
+    const validatePluginRule = (
+      ruleId: string,
+      path: Array<string | number>,
+      label: string,
+    ): void => {
+      if ((RULE_IDS as readonly string[]).includes(ruleId)) {
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: `${label} rule id "${ruleId}" conflicts with a built-in rule`,
+        });
+        return;
+      }
+      if (ruleId === "suppression/no-reason") {
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: `${label} rule id "${ruleId}" is reserved`,
+        });
+        return;
+      }
+      if (allowedRuleIds.has(ruleId)) {
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: `${label} rule id "${ruleId}" conflicts with another custom/plugin rule`,
+        });
+        return;
+      }
+      allowedRuleIds.add(ruleId);
+    };
+
+    const seenPluginIds = new Set<string>();
+    (config.plugins ?? []).forEach((plugin, index) => {
+      if (typeof plugin === "string") {
+        const canonical = canonicalPluginId(plugin);
+        if (canonical === undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["plugins", index],
+            message: `Unknown plugin "${plugin}". Available built-in plugins: ${BUILTIN_PLUGIN_IDS.join(", ")}`,
+          });
+          return;
+        }
+        if (seenPluginIds.has(canonical)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["plugins", index],
+            message: `Duplicate plugin "${canonical}"`,
+          });
+          return;
+        }
+        seenPluginIds.add(canonical);
+        const builtin = getBuiltinPlugin(canonical);
+        for (const rule of builtin?.rules ?? []) {
+          validatePluginRule(rule.id, ["plugins", index], `Plugin "${canonical}"`);
+        }
+        return;
+      }
+
+      const pluginId = plugin.id;
+      const canonical = canonicalPluginId(pluginId) ?? pluginId;
+      if (seenPluginIds.has(canonical)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["plugins", index, "id"],
+          message: `Duplicate plugin "${pluginId}"`,
+        });
+        return;
+      }
+      seenPluginIds.add(canonical);
+      plugin.rules.forEach((rule, ruleIndex) => {
+        validatePluginRule(
+          rule.id,
+          ["plugins", index, "rules", ruleIndex, "id"],
+          `Plugin "${pluginId}"`,
+        );
       });
+    });
+
+    if (config.rules !== undefined) {
+      for (const id of Object.keys(config.rules)) {
+        if (allowedRuleIds.has(id)) continue;
+        ctx.addIssue({
+          code: "custom",
+          path: ["rules", id],
+          message: `Unknown rule id "${id}"`,
+        });
+      }
     }
   });
 
 export type RawConfig = z.infer<typeof RawConfigSchema>;
+
+interface RuleInputLike {
+  id: string;
+  severity?: Severity;
+  description?: string;
+  docs?: string;
+  category?: string;
+  matchFiles?: string[];
+  check?: unknown;
+}
+
+function normalizeCustomRule(
+  rule: RuleInputLike,
+  options: { fallbackCategory: string; pluginId?: string },
+): ResolvedCustomRule {
+  const description = rule.description?.trim() || `Custom rule ${rule.id}`;
+  const docs =
+    rule.docs !== undefined && rule.docs.trim() !== ""
+      ? rule.docs
+      : rule.description?.trim()
+        ? rule.description
+        : `Custom rule \`${rule.id}\`.\n\nAdd a \`docs\` field to this custom rule's configuration to document it here.`;
+  const resolved: ResolvedCustomRule = {
+    id: rule.id,
+    severity: rule.severity ?? "warn",
+    description,
+    docs,
+    category: rule.category?.trim() || options.fallbackCategory,
+    matchFiles: rule.matchFiles ? [...rule.matchFiles] : [],
+    check: rule.check as CustomRuleCheck,
+  };
+  if (options.pluginId !== undefined) resolved.pluginId = options.pluginId;
+  return resolved;
+}
 
 export function resolveConfig(raw?: RawConfig): ResolvedConfig {
   const r = raw ?? {};
@@ -245,8 +395,75 @@ export function resolveConfig(raw?: RawConfig): ResolvedConfig {
     }
   }
 
+  const userRules = (r.customRules ?? []).map((rule) =>
+    normalizeCustomRule(rule as RuleInputLike, { fallbackCategory: "Custom" }),
+  );
+
+  const resolvedPlugins: ResolvedPlugin[] = [];
+  const pluginRules: ResolvedCustomRule[] = [];
+  const pluginIgnore: string[] = [];
+  const seenPluginIds = new Set<string>();
+  const seenRuleIds = new Set<string>([...RULE_IDS, ...userRules.map((rule) => rule.id)]);
+
+  for (const entry of r.plugins ?? []) {
+    let definition: PluginDefinition;
+    if (typeof entry === "string") {
+      const builtin = getBuiltinPlugin(entry);
+      if (builtin === undefined) {
+        throw new ConfigError(
+          `Unknown plugin "${entry}". Available built-in plugins: ${BUILTIN_PLUGIN_IDS.join(", ")}`,
+        );
+      }
+      definition = builtin;
+    } else {
+      definition = entry as unknown as PluginDefinition;
+    }
+
+    const pluginId = typeof definition.id === "string" ? definition.id.trim() : "";
+    if (pluginId === "") throw new ConfigError("Plugin id must not be empty");
+    const canonical = canonicalPluginId(pluginId) ?? pluginId;
+    if (seenPluginIds.has(canonical)) {
+      throw new ConfigError(`Duplicate plugin "${pluginId}"`);
+    }
+    seenPluginIds.add(canonical);
+
+    const rulesInput = Array.isArray(definition.rules) ? definition.rules : [];
+    const normalizedRules = rulesInput.map((rule) => {
+      const ruleId = typeof rule.id === "string" ? rule.id : "";
+      if (seenRuleIds.has(ruleId)) {
+        throw new ConfigError(
+          `Plugin "${pluginId}" rule id "${ruleId}" conflicts with another rule`,
+        );
+      }
+      seenRuleIds.add(ruleId);
+      return normalizeCustomRule(rule as RuleInputLike, {
+        fallbackCategory: pluginId,
+        pluginId,
+      });
+    });
+    const ignore = Array.isArray(definition.ignore)
+      ? definition.ignore.filter((pattern): pattern is string => typeof pattern === "string")
+      : [];
+
+    pluginRules.push(...normalizedRules);
+    pluginIgnore.push(...ignore);
+    resolvedPlugins.push({
+      id: pluginId,
+      description: definition.description?.trim() || `Plugin ${pluginId}`,
+      ...(definition.version?.trim() ? { version: definition.version.trim() } : {}),
+      ignore: [...ignore],
+      ruleIds: normalizedRules.map((rule) => rule.id),
+    });
+  }
+
+  // Expose effective default severities for custom/plugin rules in `rules` unless
+  // explicitly overridden (built-in rules are always present from RULE_DEFAULTS).
+  for (const rule of [...userRules, ...pluginRules]) {
+    if (rules[rule.id] === undefined) rules[rule.id] = rule.severity;
+  }
+
   return {
-    ignore: dedupe([...DEFAULT_IGNORE, ...(r.ignore ?? [])]),
+    ignore: dedupe([...DEFAULT_IGNORE, ...(r.ignore ?? []), ...pluginIgnore]),
     rules,
     env: {
       sources: r.env?.sources ? [...r.env.sources] : [...DEFAULT_ENV_SOURCES],
@@ -272,24 +489,8 @@ export function resolveConfig(raw?: RawConfig): ResolvedConfig {
           }))
         : DEFAULT_SENSITIVE_ZONES.map((zone) => ({ ...zone })),
     },
-    customRules: (r.customRules ?? []).map((rule) => {
-      const description = rule.description?.trim() || `Custom rule ${rule.id}`;
-      const docs =
-        rule.docs !== undefined && rule.docs.trim() !== ""
-          ? rule.docs
-          : rule.description?.trim()
-            ? rule.description
-            : `Custom rule \`${rule.id}\`.\n\nAdd a \`docs\` field to this custom rule's configuration to document it here.`;
-      return {
-        id: rule.id,
-        severity: rule.severity ?? "warn",
-        description,
-        docs,
-        category: rule.category?.trim() || "Custom",
-        matchFiles: rule.matchFiles ? [...rule.matchFiles] : [],
-        check: rule.check as CustomRuleCheck,
-      };
-    }),
+    customRules: [...userRules, ...pluginRules],
+    plugins: resolvedPlugins,
   };
 }
 
