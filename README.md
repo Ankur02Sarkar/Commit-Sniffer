@@ -76,9 +76,33 @@ Every rule has a unique ID, default severity (`error` | `warn` | `off`), and a d
 
 | Rule ID | Category | Default | What It Catches |
 | :--- | :--- | :---: | :--- |
+| `env/undeclared-var` | Runtime Safety | `error` | References to env vars missing from `.env.example`, compose, `wrangler.toml`, or Zod env schemas. |
 | `scope/blast-radius` | Governance | `warn` | Pre-commit exceeds configured file spread or added-line thresholds (classic agent runaway edit). |
 
 Run `commit-sniffer rules` to list rules and their effective severities, and `commit-sniffer explain <rule-id>` for docs and remediation advice.
+
+### Environment variable ground truth
+
+`env/undeclared-var` inspects only the lines added by the pre-commit and understands member access (`process.env.FOO`, `process.env["FOO"]`), `Bun.env`, `import.meta.env.VITE_FOO`, and destructuring (`const { FOO } = process.env`). Declared names are gathered from `env.sources`:
+
+* `.env.example`, `.env.sample`, `.env.template` (dotenv `KEY=` entries)
+* `docker-compose.yml` / `compose.yml` `services.*.environment` (list and map forms)
+* `wrangler.toml` `[vars]` and `[env.*.vars]`
+* Any configured Zod schema file such as `src/env.ts` (keys of root `z.object({...})` / `z.strictObject` / `z.looseObject` calls)
+
+Built-in runtime variables (`NODE_ENV`, `CI`, `TZ`, `PORT`, `PWD`, `HOME`, `BUN_ENV`) and `env.ignoreVars` are always allowed. When an undeclared name is close to a declared one, the finding suggests the closest match.
+
+## Inline suppressions
+
+Suppress a finding on the immediately following line:
+
+```ts
+// commit-sniffer-ignore-next-line security/unsafe-sink -- sanitized via DOMPurify above
+return <div dangerouslySetInnerHTML={{ __html: cleanHtml }} />;
+```
+
+* Omit rule IDs (or use `*`) to suppress every rule on the next line; use `security/*` to target a category.
+* Directives without a `-- reason` still suppress, but under `--strict` they emit a `suppression/no-reason` warning and fail the run.
 
 ## Configuration
 
@@ -161,19 +185,27 @@ bun run build       # Build dist/cli.js, dist/index.js and .d.ts files
 src/
 ├── cli.ts                    # CLI entrypoint (cac)
 ├── index.ts                  # Public library exports (defineConfig, runPreCommit, types)
-├── engine.ts                 # Rule selection, execution, policy evaluation, report building
+├── engine.ts                 # Rule selection, execution, suppressions, policy evaluation, report building
 ├── types.ts                  # Core types (PreCommitFile, Finding, RunReport, ...)
 ├── errors.ts                 # Exit-code-2 error classes
+├── ast/
+│   ├── parser.ts             # oxc-parser wrapper, AST walk, added-range intersection helpers
+│   ├── line-index.ts         # UTF-16 offset -> line/column mapping
+│   ├── queries.ts            # Reusable AST matchers (env reads, static strings, property keys)
+│   └── suppressions.ts       # Inline ignore directive parsing and matching
 ├── config/
 │   ├── schema.ts             # Zod schema, defaults and rule catalog
 │   ├── loader.ts             # Loads .ts / .mjs / .json configs via jiti
 │   └── define.ts             # defineConfig helper
+├── context/
+│   └── env-sources.ts        # .env / compose / wrangler / Zod env declaration extractors
 ├── git/
 │   ├── exec.ts               # git subprocess wrapper
 │   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents
 ├── rules/
 │   ├── types.ts              # RuleDefinition / RuleContext
 │   ├── registry.ts           # Built-in rule registry
+│   ├── env-undeclared.ts     # env/undeclared-var rule
 │   └── scope-blast-radius.ts # scope/blast-radius rule
 └── reporters/
     ├── pretty.ts

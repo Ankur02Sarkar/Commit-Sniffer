@@ -489,12 +489,16 @@ describe("CLI: rules and explain commands", () => {
         }>;
       };
       expect(parsed.version).toBe("0.1.0");
-      expect(parsed.rules).toHaveLength(1);
-      expect(parsed.rules[0]).toMatchObject({
-        id: "scope/blast-radius",
+      expect(parsed.rules).toHaveLength(2);
+      expect(parsed.rules.find((r) => r.id === "scope/blast-radius")).toMatchObject({
         severity: "off",
         defaultSeverity: "warn",
         category: "Governance",
+      });
+      expect(parsed.rules.find((r) => r.id === "env/undeclared-var")).toMatchObject({
+        severity: "error",
+        defaultSeverity: "error",
+        category: "Runtime Safety",
       });
 
       const badFormat = runCli(repo.dir, ["rules", "--format", "xml"]);
@@ -519,7 +523,7 @@ describe("CLI: rules and explain commands", () => {
       expect(unknown.status).toBe(2);
       expect(unknown.stderr).toContain('Unknown rule id "nope/rule"');
 
-      const notYet = runCli(repo.dir, ["explain", "env/undeclared-var"]);
+      const notYet = runCli(repo.dir, ["explain", "security/unsafe-sink"]);
       expect(notYet.status).toBe(2);
       expect(notYet.stderr).toContain("not available in this build yet");
 

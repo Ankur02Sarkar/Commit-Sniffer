@@ -1,3 +1,4 @@
+import type { ParsedFile } from "../ast/parser.js";
 import type { ResolvedConfig } from "../config/schema.js";
 import type { EffectiveSeverity, PreCommitFile, RuleFinding } from "../types.js";
 
@@ -9,6 +10,11 @@ export interface RuleContext {
   config: ResolvedConfig;
   /** UTF-8 content of an analyzable pre-commit file, or undefined (deleted, binary, missing). */
   readFile(path: string): string | undefined;
+  /**
+   * Lazily parse a JS/TS/JSX/TSX pre-commit file (cached across rules).
+   * Returns undefined for non-JS files, binaries, deleted files and missing contents.
+   */
+  parseFile(path: string): ParsedFile | undefined;
 }
 
 export interface RuleDefinition {

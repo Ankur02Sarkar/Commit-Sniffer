@@ -1,3 +1,9 @@
+import { createFileParser, type ParseFile } from "./ast/parser.js";
+import {
+  extractSuppressions,
+  suppressionMatches,
+  type SuppressionDirective,
+} from "./ast/suppressions.js";
 import { loadConfig } from "./config/loader.js";
 import { RULE_IDS, type ResolvedConfig, type RuleId } from "./config/schema.js";
 import { CommitSnifferError, UsageError } from "./errors.js";
@@ -7,6 +13,7 @@ import type { RuleContext, RuleDefinition } from "./rules/types.js";
 import type {
   EffectiveSeverity,
   Finding,
+  PreCommitFile,
   RuleFinding,
   RunReport,
   Severity,
@@ -65,11 +72,13 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
     fileGlobs: options.files,
   });
 
+  const parseFile = createFileParser(collection.contents);
   const ctx: RuleContext = {
     cwd: collection.root,
     files: collection.files,
     config,
     readFile: (path) => collection.contents.get(path),
+    parseFile,
   };
 
   const resultSets = await Promise.all(
@@ -106,10 +115,11 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
       findings.push(finding);
     }
   }
-  findings.sort(compareFindings);
+  const finalFindings = applySuppressions(findings, collection.files, parseFile, strict);
+  finalFindings.sort(compareFindings);
 
-  const errors = findings.filter((f) => f.severity === "error").length;
-  const warnings = findings.filter((f) => f.severity === "warn").length;
+  const errors = finalFindings.filter((f) => f.severity === "error").length;
+  const warnings = finalFindings.filter((f) => f.severity === "warn").length;
   const exitCode: 0 | 1 = errors > 0 || (strict && warnings > 0) ? 1 : 0;
   const durationMs = Math.round(performance.now() - startedAt);
 
@@ -122,7 +132,7 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
     ok: exitCode === 0,
     exitCode,
     files: collection.files.map((file) => file.path),
-    findings,
+    findings: finalFindings,
     summary: {
       files: collection.files.length,
       errors,
@@ -130,6 +140,74 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
       durationMs,
     },
   };
+}
+
+/**
+ * Apply inline `commit-sniffer-ignore-next-line` directives and, in strict mode,
+ * flag directives that omit a `-- reason`.
+ */
+function applySuppressions(
+  findings: Finding[],
+  files: PreCommitFile[],
+  parseFile: ParseFile,
+  strict: boolean,
+): Finding[] {
+  const candidateFiles = new Set<string>();
+  if (strict) {
+    for (const file of files) {
+      if (!file.binary && file.status !== "deleted") candidateFiles.add(file.path);
+    }
+  } else {
+    for (const finding of findings) {
+      if (finding.file !== undefined && finding.line !== undefined) {
+        candidateFiles.add(finding.file);
+      }
+    }
+  }
+
+  const directivesByFile = new Map<string, SuppressionDirective[]>();
+  for (const filePath of candidateFiles) {
+    const parsed = parseFile(filePath);
+    if (parsed === undefined) continue;
+    const directives = extractSuppressions(parsed);
+    if (directives.length > 0) directivesByFile.set(filePath, directives);
+  }
+
+  const flagFindings: Finding[] = [];
+  if (strict) {
+    for (const [filePath, directives] of directivesByFile) {
+      for (const directive of directives) {
+        if (directive.reason !== null) continue;
+        flagFindings.push({
+          ruleId: "suppression/no-reason",
+          severity: "warn",
+          file: filePath,
+          line: directive.line,
+          column: 1,
+          message: "Suppression directive is missing a `-- reason`",
+          suggestion:
+            "Add `-- <reason>` after the rule IDs, e.g. `// commit-sniffer-ignore-next-line <rule-id> -- why it is safe`.",
+        });
+      }
+    }
+  }
+
+  const kept: Finding[] = [];
+  for (const finding of findings) {
+    const directives =
+      finding.file !== undefined && finding.line !== undefined
+        ? directivesByFile.get(finding.file)
+        : undefined;
+    const suppressed =
+      directives !== undefined &&
+      directives.some(
+        (directive) =>
+          directive.targetLine === finding.line && suppressionMatches(directive, finding.ruleId),
+      );
+    if (!suppressed) kept.push(finding);
+  }
+
+  return [...kept, ...flagFindings];
 }
 
 function selectRules(
