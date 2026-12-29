@@ -61,7 +61,8 @@ Policy & Execution Options:
   --skip <rules>          Comma-separated list of rule IDs to skip
   --network               Allow opt-in npm registry metadata lookups for new/bumped dependencies
   --max-files <n>         Override blast-radius max modified files threshold
-  --no-cache              Disable incremental AST/content-hash caching
+  --no-cache              Disable persistent content-hash caching
+  --cache-dir <dir>       Override the persistent cache directory
 
 Output Options:
   -f, --format <type>     Output format: pretty | compact | json | sarif | markdown
@@ -348,10 +349,11 @@ console.log(formatReport("pretty", report, { color: false, quiet: false }));
 
 Exports include:
 
-* `runPreCommit(options)` (options: `cwd`, `target`, `files`, `configPath`, `config`, `strict`, `only`, `skip`, `maxFiles`, `network`, `noCache`) → `RunReport`.
+* `runPreCommit(options)` (options: `cwd`, `target`, `files`, `configPath`, `config`, `strict`, `only`, `skip`, `maxFiles`, `network`, `noCache`, `cacheDir`) → `RunReport`.
 * `defineConfig`, `defineRule`, `definePlugin`, `loadConfig`, `parseUserConfig`, `resolveConfig`, config defaults/types.
 * `listRules`, `getRule`, `BUILTIN_RULES`, `findAddedCallsInFiles`, `createCallMatcher`, `parseSource`, `createFileParser`, `LineIndex`.
 * Framework packs: `nextjsPlugin`, `drizzlePlugin`, `cloudflareWorkersPlugin`, `getBuiltinPlugin`, `listBuiltinPlugins`, `canonicalPluginId`, `BUILTIN_PLUGINS`, `BUILTIN_PLUGIN_IDS`, and plugin types.
+* Cache utilities: `resolveCacheDir`, `cacheEntryPath`, `readCacheEntry`, `writeCacheEntry`, `hashContent`, `stableSerialize`, `computeCacheFingerprint`, `canCacheConfig`, `CACHE_FORMAT_VERSION`, `CACHE_DIR_NAME`, `CACHE_DIR_ENV`, `CACHE_MAX_ENTRIES`, `CacheEntry`, `CacheInfo`.
 * `formatReport` (plus `formatSarif` / `formatMarkdown`) with `OUTPUT_FORMATS`, `isOutputFormat`, `ReportOptions`, `OutputFormat`.
 * `initConfig`, `detectRepoTooling`, `detectedToolLabels`, `renderInitialConfig` and their types.
 * Error classes `CommitSnifferError`, `ConfigError`, `GitError`, `UsageError`, and all report/config/rule types.
@@ -383,6 +385,31 @@ Exit codes:
 * **`1`** — Policy violation (`error` findings, or `warn` findings under `--strict`).
 * **`2`** — Execution/configuration error (not a git repo, invalid ref, invalid config, bad CLI usage).
 
+## Caching & benchmarks
+
+`commit-sniffer` keeps a persistent **content-hash cache** of run reports keyed by everything that can affect built-in analysis:
+
+* touched files: path, status, added ranges, current content hash, baseline git blob, binary flag;
+* resolved config: rules, env, deps, scope, ignore, plugin metadata and rule options;
+* selected rule IDs and effective severities, `--strict`, target mode/base/commit, and `--files` globs;
+* env ground-truth source contents, lockfiles, Wrangler configs, `node_modules` install-script evidence for changed dependencies, and the repository file list (for test-pairing rules);
+* engine `VERSION` and the cache format version.
+
+* **Default on.** A repeated run over the same pre-commit state returns the cached report and shows `cache hit` in the pretty header; `RunReport.cache` is `{ enabled, hit, key }`.
+* **Bypassed automatically** with `--no-cache` / `noCache: true`, with `--network` (registry metadata is live), and for configs containing user-defined `customRules` or custom `plugins` (built-in rules and built-in framework packs are cacheable). Cache read/write errors never fail a run; corrupt entries are treated as misses and rewritten.
+* **Location:** `<git-dir>/commit-sniffer-cache` (typically `.git/commit-sniffer-cache`), so the working tree stays clean. Override with `--cache-dir <dir>`, the `cacheDir` run option, or `COMMIT_SNIFFER_CACHE_DIR`. Entries are stored atomically as `v1/<sha256>.json` and pruned to 200 entries.
+* **Invalidation:** any change to file contents, baseline blobs, touches/ranges, config, strictness, selected rules, env/lockfile/node_modules/Wrangler inputs or the repo file list produces a new fingerprint, so stale findings are never served.
+
+Run the monorepo benchmark suite:
+
+```bash
+bun run bench                          # synthetic 150- and 600-file monorepos, cold vs warm medians
+bun run bench --files 150,600,1200 --iterations 3 --changed 100
+bun run bench --json                   # machine-readable results
+```
+
+The benchmark creates temporary repositories with packages and real pre-commit diffs, runs uncached runs with fresh cache directories (cold), then repeated cache-hit runs (warm), and reports medians and speedup.
+
 ## Development
 
 Requires [Bun](https://bun.sh). The published CLI and library also run on Node.js >= 20.
@@ -393,6 +420,7 @@ bun run dev         # Run the CLI from source (bun run src/cli.ts)
 bun test            # Run unit and git-fixture integration tests
 bun check           # Type check with bun
 bun run build       # Build dist/cli.js, dist/index.js and .d.ts files
+bun run bench       # Run the cold/warm monorepo benchmark suite
 ```
 
 ### Project structure
@@ -403,8 +431,11 @@ src/
 ├── index.ts                  # Public library exports (defineConfig, definePlugin, runPreCommit, loadConfig, formatReport, initConfig, packs, types)
 ├── engine.ts                 # Rule selection, execution, suppressions, policy evaluation, report building
 ├── init.ts                   # Repo tooling detection and commit-sniffer.config.ts generation
-├── types.ts                  # Core types (PreCommitFile, Finding, RunReport, ...)
+├── types.ts                  # Core types (PreCommitFile, Finding, RunReport, CacheInfo, ...)
 ├── errors.ts                 # Exit-code-2 error classes
+├── cache/
+│   ├── content-cache.ts      # Atomic content-hash cache store, key hashing, directory resolution
+│   └── fingerprint.ts        # Comprehensive input fingerprint for cache keys
 ├── ast/
 │   ├── parser.ts             # oxc-parser wrapper, AST walk, added-range intersection helpers
 │   ├── line-index.ts         # UTF-16 offset -> line/column mapping
@@ -432,7 +463,7 @@ src/
 ├── git/
 │   ├── exec.ts               # git subprocess wrapper
 │   ├── repo-files.ts         # git ls-files listing for existing paired tests
-│   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree
+│   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree/blobs, repo state
 ├── rules/
 │   ├── types.ts              # RuleDefinition / RuleContext / CustomRuleConfig / PluginDefinition
 │   ├── registry.ts           # Built-in rule registry
@@ -457,6 +488,8 @@ src/
     ├── sarif.ts              # SARIF v2.1.0 reporter
     ├── markdown.ts           # PR-comment Markdown reporter
     └── index.ts              # Format dispatcher
+bench/
+└── benchmark.ts              # Cold/warm monorepo benchmark suite (`bun run bench`)
 ```
 
 ## License

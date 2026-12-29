@@ -11,12 +11,13 @@ export function formatPretty(report: RunReport, options: ReportOptions): string 
 
   const lines: string[] = [];
   const fileWord = report.summary.files === 1 ? "file" : "files";
+  const cacheNote = report.cache?.hit === true ? `  ${c.dim("•")}  ${c.dim("cache hit")}` : "";
   lines.push(
     `${c.bold("commit-sniffer")} ${c.dim(`v${report.version}`)}  ${c.dim("•")}  ${c.dim(
       `mode: ${modeLabel(report)}`,
     )}  ${c.dim("•")}  ${report.summary.files} pre-commit ${fileWord} ${c.dim(
       `(${report.summary.durationMs}ms)`,
-    )}`,
+    )}${cacheNote}`,
   );
 
   if (visible.length > 0) {

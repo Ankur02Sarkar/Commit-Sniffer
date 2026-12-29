@@ -27,6 +27,10 @@ export interface PreCommitCollection {
   contents: Map<string, string>;
   /** Where the pre-commit baseline ("before") content lives. */
   baseSource: BaseContentSource;
+  /** Sorted repository-relative paths of tracked and non-ignored untracked files. */
+  repoFiles?: string[];
+  /** Git blob hashes (`blob:<sha>`) of baseline versions of touched files, when tracked in the baseline. */
+  baseBlobs?: Map<string, string>;
 }
 
 type ContentSource = "worktree" | "index" | { rev: string };
@@ -46,6 +50,8 @@ interface ParsedSection {
   addedLines: number;
   deletedLines: number;
   sawHunk: boolean;
+  /** Baseline blob SHA parsed from the diff `index old..new` header (null for new/zero old). */
+  baseBlob: string | null;
 }
 
 const DIFF_COMMON = [
@@ -71,7 +77,10 @@ export async function collectPreCommit(options: CollectOptions): Promise<PreComm
     throw new GitError(detail ? `Not a git repository: ${cwd} (${detail})` : `Not a git repository: ${cwd}`);
   }
 
-  const resolved = await resolveTarget(root, options.target);
+  const [resolved, repoState] = await Promise.all([
+    resolveTarget(root, options.target),
+    listRepoState(root),
+  ]);
   const diffOutput = await runGitChecked(["-c", "core.quotePath=false", ...resolved.diffArgs], root);
   const sections = parseDiff(diffOutput.toString("utf8"));
 
@@ -80,7 +89,51 @@ export async function collectPreCommit(options: CollectOptions): Promise<PreComm
   const isAllowed = globs.length > 0 ? compileMatchers(globs) : null;
   const keep = (p: string): boolean => !isIgnored(p) && (isAllowed === null || isAllowed(p));
 
-  return buildCollection(root, resolved, sections.filter((s) => s.path !== null && keep(s.path)), keep);
+  return buildCollection(
+    root,
+    resolved,
+    sections.filter((s) => s.path !== null && keep(s.path)),
+    keep,
+    repoState,
+  );
+}
+
+interface RepoState {
+  /** All tracked + non-ignored untracked paths, sorted. */
+  repoFiles: string[];
+  /** Non-ignored untracked paths, sorted. */
+  untracked: string[];
+}
+
+/** List tracked and non-ignored untracked paths in one `git ls-files -t -z` call. */
+async function listRepoState(root: string): Promise<RepoState> {
+  const result = await runGit(
+    ["ls-files", "-t", "-z", "--cached", "--others", "--exclude-standard"],
+    root,
+  );
+  const repoFiles = new Set<string>();
+  const untracked = new Set<string>();
+  if (result.exitCode === 0) {
+    for (const entry of result.stdout.toString("utf8").split("\0")) {
+      if (entry === "") continue;
+      let tag: string;
+      let path: string;
+      if (entry.length >= 2 && entry[1] === " ") {
+        tag = entry[0] as string;
+        path = entry.slice(2);
+      } else {
+        tag = entry[0] as string;
+        path = entry.slice(1);
+      }
+      if (path === "") continue;
+      repoFiles.add(path);
+      if (tag === "?") untracked.add(path);
+    }
+  }
+  return {
+    repoFiles: [...repoFiles].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    untracked: [...untracked].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  };
 }
 
 async function resolveTarget(root: string, target: TargetSpec): Promise<ResolvedTarget> {
@@ -176,9 +229,11 @@ async function buildCollection(
   resolved: ResolvedTarget,
   sections: ParsedSection[],
   keep: (p: string) => boolean,
+  repoState: RepoState,
 ): Promise<PreCommitCollection> {
   const files: PreCommitFile[] = [];
   const contents = new Map<string, string>();
+  const baseBlobs = new Map<string, string>();
 
   for (const section of sections) {
     const filePath = section.path;
@@ -192,6 +247,9 @@ async function buildCollection(
       deletedLines: section.deletedLines,
       binary: section.binary,
     });
+    if (resolved.baseSource.kind !== "none" && section.baseBlob !== null) {
+      baseBlobs.set(filePath, `blob:${section.baseBlob}`);
+    }
   }
 
   await mapLimit(files, 8, async (file) => {
@@ -206,11 +264,7 @@ async function buildCollection(
   });
 
   if (resolved.listUntracked) {
-    const raw = await runGitChecked(["ls-files", "--others", "--exclude-standard", "-z"], root);
-    const paths = raw
-      .toString("utf8")
-      .split("\0")
-      .filter((p) => p !== "" && keep(p));
+    const paths = repoState.untracked.filter((p) => p !== "" && keep(p));
 
     const entries = await mapLimit(paths, 8, async (p) => {
       const loaded = await readWorktreeText(root, p);
@@ -239,7 +293,14 @@ async function buildCollection(
   }
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { root, files, contents, baseSource: resolved.baseSource };
+  return {
+    root,
+    files,
+    contents,
+    baseSource: resolved.baseSource,
+    repoFiles: repoState.repoFiles,
+    baseBlobs,
+  };
 }
 
 async function readContent(
@@ -299,12 +360,19 @@ function parseDiff(text: string): ParsedSection[] {
         addedLines: 0,
         deletedLines: 0,
         sawHunk: false,
+        baseBlob: null,
       };
       continue;
     }
 
     if (current === null) continue;
 
+    if (line.startsWith("index ")) {
+      const match = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(line);
+      const oldBlob = match?.[1];
+      if (oldBlob !== undefined && !/^0+$/.test(oldBlob)) current.baseBlob = oldBlob;
+      continue;
+    }
     if (line.startsWith("new file mode ")) {
       current.status = "added";
       continue;

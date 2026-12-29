@@ -1,6 +1,6 @@
 {
   "name": "commit-sniffer",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Deterministic pre-commit, CI, and AI-agent policy gate for files about to be committed",
   "type": "module",
   "bin": {
@@ -24,6 +24,7 @@
     "dev": "bun run src/cli.ts",
     "build": "rm -rf dist && bun build src/cli.ts src/index.ts --outdir dist --target node --format esm --packages external && tsc -p tsconfig.build.json",
     "test": "bun test",
+    "bench": "bun run bench/benchmark.ts",
     "typecheck": "bun check",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build"
   },

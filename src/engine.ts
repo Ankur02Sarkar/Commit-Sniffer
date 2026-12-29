@@ -4,6 +4,12 @@ import {
   suppressionMatches,
   type SuppressionDirective,
 } from "./ast/suppressions.js";
+import {
+  readCacheEntry,
+  resolveCacheDir,
+  writeCacheEntry,
+} from "./cache/content-cache.js";
+import { canCacheConfig, computeCacheFingerprint } from "./cache/fingerprint.js";
 import { createNpmRegistryClient } from "./context/npm-registry.js";
 import { matchesAnyPattern } from "./context/test-files.js";
 import { loadConfig } from "./config/loader.js";
@@ -48,8 +54,10 @@ export interface RunPreCommitOptions {
   maxFiles?: number;
   /** Opt in to npm registry lookups (used by dependency rules). */
   network?: boolean;
-  /** Disable content-hash caching (no-op until caching ships). */
+  /** Disable persistent content-hash caching for this run. */
   noCache?: boolean;
+  /** Override the persistent cache directory (defaults to <git-dir>/commit-sniffer-cache). */
+  cacheDir?: string;
 }
 
 interface SelectedRule {
@@ -104,6 +112,41 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
   const registryClient = network
     ? createNpmRegistryClient({ registryUrl: config.deps.registryUrl })
     : undefined;
+
+  let cacheEnabled = options.noCache !== true && !network && canCacheConfig(config);
+  let cacheDir: string | undefined;
+  let cacheKey: string | null = null;
+  if (cacheEnabled) {
+    try {
+      cacheDir = await resolveCacheDir(collection.root, { cacheDir: options.cacheDir });
+      const fingerprint = await computeCacheFingerprint({
+        root: collection.root,
+        target,
+        strict,
+        fileGlobs: options.files,
+        config,
+        collection,
+        selectedRules: selected.map(({ rule, severity }) => ({ id: rule.id, severity })),
+        readFile: (path) => collection.contents.get(path),
+        cacheDir,
+      });
+      cacheKey = fingerprint.key;
+      const cached = await readCacheEntry(cacheDir, cacheKey);
+      if (cached !== undefined) {
+        const durationMs = Math.round(performance.now() - startedAt);
+        return {
+          ...cached,
+          summary: { ...cached.summary, durationMs },
+          cache: { enabled: true, hit: true, key: cacheKey },
+        };
+      }
+    } catch {
+      // Caching is best-effort: fall back to an uncached run.
+      cacheEnabled = false;
+      cacheDir = undefined;
+      cacheKey = null;
+    }
+  }
 
   const createContext = (files: PreCommitFile[]): RuleContext => ({
     cwd: collection.root,
@@ -186,7 +229,7 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
   const exitCode: 0 | 1 = errors > 0 || (strict && warnings > 0) ? 1 : 0;
   const durationMs = Math.round(performance.now() - startedAt);
 
-  return {
+  const report: RunReport = {
     version: VERSION,
     mode: target.mode,
     ...(target.base !== undefined ? { base: target.base } : {}),
@@ -202,7 +245,22 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
       warnings,
       durationMs,
     },
+    cache: {
+      enabled: cacheEnabled,
+      hit: false,
+      key: cacheKey,
+    },
   };
+
+  if (cacheEnabled && cacheDir !== undefined && cacheKey !== null) {
+    try {
+      await writeCacheEntry(cacheDir, cacheKey, report);
+    } catch {
+      // Cache write failures must never fail a run.
+    }
+  }
+
+  return report;
 }
 
 /**

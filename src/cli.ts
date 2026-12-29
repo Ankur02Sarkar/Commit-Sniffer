@@ -93,7 +93,8 @@ export function buildCli(state: CliState): CAC {
     .option("--skip <rules>", "Comma-separated list of rule IDs to skip")
     .option("--network", "Allow opt-in npm registry lookups for new dependencies")
     .option("--max-files <n>", "Override blast-radius max modified files threshold")
-    .option("--no-cache", "Disable incremental AST/content-hash caching")
+    .option("--no-cache", "Disable persistent content-hash caching")
+    .option("--cache-dir <dir>", "Override the persistent cache directory")
     .option("-f, --format <type>", `Output format: ${OUTPUT_FORMATS.join(" | ")}`)
     .option("-o, --output <file>", "Write report output to a file")
     .option(
@@ -176,6 +177,12 @@ async function runCheck(options: Record<string, unknown>, state: CliState): Prom
   }
   const configPath = configPathRaw?.trim() || undefined;
 
+  const cacheDirRaw = toStringValue(options.cacheDir);
+  if (cacheDirRaw !== undefined && cacheDirRaw.trim() === "") {
+    throw new UsageError("--cache-dir requires a directory path");
+  }
+  const cacheDir = cacheDirRaw?.trim() || undefined;
+
   const outputPathRaw = toStringValue(options.output);
   if (outputPathRaw !== undefined && outputPathRaw.trim() === "") {
     throw new UsageError("--output requires a file path");
@@ -195,6 +202,7 @@ async function runCheck(options: Record<string, unknown>, state: CliState): Prom
     maxFiles,
     network,
     noCache,
+    cacheDir,
   });
 
   const reportOptions: ReportOptions = {

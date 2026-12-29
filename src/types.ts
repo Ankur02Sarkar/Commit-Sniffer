@@ -67,6 +67,15 @@ export interface ReportSummary {
   durationMs: number;
 }
 
+export interface CacheInfo {
+  /** False when caching was bypassed (--no-cache, --network, custom rules/plugins, or error). */
+  enabled: boolean;
+  /** True when the report was served from the persistent content-hash cache. */
+  hit: boolean;
+  /** Cache fingerprint key, or null when caching is disabled/unavailable. */
+  key: string | null;
+}
+
 export interface RunReport {
   version: string;
   mode: TargetMode;
@@ -78,4 +87,6 @@ export interface RunReport {
   files: string[];
   findings: Finding[];
   summary: ReportSummary;
+  /** Present on reports produced by `runPreCommit`. */
+  cache?: CacheInfo;
 }

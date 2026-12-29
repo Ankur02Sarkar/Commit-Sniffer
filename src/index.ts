@@ -19,6 +19,22 @@ export {
 export { BUILTIN_RULES, getRule, listRules } from "./rules/registry.js";
 export { createCallMatcher, findAddedCallsInFiles } from "./rules/find-added-calls.js";
 
+// Persistent content-hash cache utilities.
+export {
+  CACHE_DIR_ENV,
+  CACHE_DIR_NAME,
+  CACHE_FORMAT_VERSION,
+  CACHE_MAX_ENTRIES,
+  cacheEntryPath,
+  hashContent,
+  readCacheEntry,
+  resolveCacheDir,
+  stableSerialize,
+  writeCacheEntry,
+  type CacheEntry,
+} from "./cache/content-cache.js";
+export { canCacheConfig, computeCacheFingerprint } from "./cache/fingerprint.js";
+
 // Built-in framework plugin packs.
 export {
   BUILTIN_PLUGINS,
@@ -90,5 +106,6 @@ export type {
   RuleFinding,
   Finding,
   ReportSummary,
+  CacheInfo,
   RunReport,
 } from "./types.js";

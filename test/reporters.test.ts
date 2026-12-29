@@ -7,7 +7,7 @@ import type { RunReport } from "../src/types.js";
 
 function makeReport(overrides: Partial<RunReport> = {}): RunReport {
   return {
-    version: "0.4.0",
+    version: "0.5.0",
     mode: "pre-commit",
     strict: false,
     ok: false,
@@ -54,7 +54,7 @@ describe("pretty reporter", () => {
     const lines = output.split("\n");
 
     expect(lines[0]).toBe(
-      "commit-sniffer v0.4.0  •  mode: pre-commit  •  3 pre-commit files (64ms)",
+      "commit-sniffer v0.5.0  •  mode: pre-commit  •  3 pre-commit files (64ms)",
     );
     expect(output).toContain("  src/app/checkout/route.ts\n");
     expect(output).toContain("  src/auth/session.ts\n");
@@ -237,8 +237,8 @@ describe("format dispatcher", () => {
     expect(isOutputFormat("sarif")).toBe(true);
     expect(isOutputFormat("markdown")).toBe(true);
     expect(isOutputFormat("json")).toBe(true);
-    expect(formatReport("pretty", report, NO_COLOR)).toContain("commit-sniffer v0.4.0");
+    expect(formatReport("pretty", report, NO_COLOR)).toContain("commit-sniffer v0.5.0");
     expect(formatReport("compact", report, NO_COLOR)).toContain("src/app/checkout/route.ts:42:18");
-    expect(JSON.parse(formatReport("json", report, NO_COLOR)).version).toBe("0.4.0");
+    expect(JSON.parse(formatReport("json", report, NO_COLOR)).version).toBe("0.5.0");
   });
 });
