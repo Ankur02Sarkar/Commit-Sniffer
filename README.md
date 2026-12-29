@@ -151,7 +151,7 @@ return <div dangerouslySetInnerHTML={{ __html: cleanHtml }} />;
 `commit-sniffer` works with zero configuration. To customise it, add `commit-sniffer.config.ts` (recommended), `commit-sniffer.config.mjs`, or `.commit-snifferrc.json` to your repository root, or pass `-c <path>`.
 
 ```ts
-import { defineConfig } from "commit-sniffer";
+import { defineConfig, defineRule } from "commit-sniffer";
 
 export default defineConfig({
   // Files/directories excluded from all checks (appended to built-in defaults)
@@ -194,8 +194,94 @@ export default defineConfig({
       { name: "CI Workflows", pattern: ".github/workflows/**", requireTests: false },
     ],
   },
+
+  // Project-specific rules (only possible in .ts/.mjs configs — functions cannot live in JSON)
+  customRules: [
+    defineRule({
+      id: "custom/no-console-in-api",
+      severity: "warn",
+      description: "Avoid raw console.log in API routes; use structured logger.",
+      category: "API Hygiene",
+      docs: "Longer explanation shown by `commit-sniffer explain custom/no-console-in-api`.",
+      matchFiles: ["src/app/api/**/*.ts"],
+      check(ctx) {
+        return ctx.findAddedCalls("console.log").map((hit) => ({
+          file: hit.file,
+          line: hit.line,
+          column: hit.column,
+          message: "Use `logger.info()` instead of `console.log()` in API routes.",
+          suggestion: "Import `logger` from `@/lib/logger`.",
+          excerpt: hit.excerpt,
+        }));
+      },
+    }),
+  ],
 });
 ```
+
+## Custom rules
+
+Custom rules live in the `customRules` array of a `.ts` / `.mjs` config (use `defineRule` for type checking) and run alongside built-in rules in parallel.
+
+* **Fields** — `id` (required, unique, must not collide with built-in rule IDs or `suppression/no-reason`), `severity` (`"error" | "warn" | "off"`, default `"warn"`), `description` (shown in `commit-sniffer rules`), `docs` (shown in `explain`, defaults to the description), `category` (default `"Custom"`), `matchFiles` (optional globs), and `check(ctx)` (sync or async; returns rule findings or throws).
+* **`matchFiles`** — When non-empty, `ctx.files`, `ctx.findAddedCalls(...)`, and the helper scan only files matching at least one glob (picomatch, dotfiles included). If no pre-commit file matches, the rule is not invoked. When omitted/empty, the rule sees all pre-commit files.
+* **`check(ctx)` context** — Same `RuleContext` as built-in rules: `cwd`, `files`, `config`, `readFile`, `readBaseFile`, `parseFile`, plus `ctx.findAddedCalls(pattern)` which returns `{ file, line, column, endLine, callee, excerpt }` for `CallExpression`s / `NewExpression`s intersecting added lines. Patterns are exact callee chains (`console.log`), an array of patterns (`["eval", "Function"]`), or `*` globs (`console.warn` → `console.warn`, `console.*`, `*.execSync`). Comments and string literals are never matched.
+* **Findings** — Return objects with at least `message`; optional `file`, `line`, `column`, `endLine`, `suggestion`, `excerpt`, and per-finding `severity`. Return `file: hit.file` when using `findAddedCalls` across files (findings without `file` are repository-level).
+* **Severity & filtering** — `config.rules[<custom-id>]` overrides the rule's own `severity`; `"off"` disables it. `--only`/`--skip`, `--strict`, inline `// commit-sniffer-ignore-next-line <custom-id> -- reason` suppressions, `--agent`, and `rules`/`explain` all work with custom rule IDs.
+* **Validation** — Malformed custom rules (missing `check` function, duplicate/built-in/reserved IDs, non-array `matchFiles`, unknown `rules` keys) fail config validation with exit code 2. JSON configs cannot define functions, so declaring `customRules` there is rejected.
+
+## Library API
+
+`commit-sniffer` exports a typed programmatic API (ESM, Node ≥ 20 and Bun):
+
+```ts
+import {
+  defineConfig,
+  defineRule,
+  runPreCommit,
+  loadConfig,
+  parseUserConfig,
+  formatReport,
+  type UserConfig,
+} from "commit-sniffer";
+
+const config: UserConfig = defineConfig({
+  rules: { "scope/blast-radius": "off" },
+  customRules: [
+    defineRule({
+      id: "custom/no-alert",
+      severity: "warn",
+      description: "Avoid alert()",
+      check(ctx) {
+        return ctx.findAddedCalls("alert").map((hit) => ({
+          file: hit.file,
+          line: hit.line,
+          message: "Avoid alert()",
+        }));
+      },
+    }),
+  ],
+});
+
+const report = await runPreCommit({
+  cwd: process.cwd(),
+  target: { mode: "pre-commit" }, // or { mode: "staged" | "working" | "base" | "commit" }
+  files: ["src/**"],
+  config, // inline config; mutually exclusive with configPath
+  only: ["custom/no-alert"],
+  strict: true,
+});
+
+console.log(formatReport("pretty", report, { color: false, quiet: false }));
+```
+
+Exports include:
+
+* `runPreCommit(options)` (options: `cwd`, `target`, `files`, `configPath`, `config`, `strict`, `only`, `skip`, `maxFiles`, `network`, `noCache`) → `RunReport`.
+* `defineConfig`, `defineRule`, `loadConfig`, `parseUserConfig`, `resolveConfig`, config defaults/types.
+* `listRules`, `getRule`, `BUILTIN_RULES`, `findAddedCallsInFiles`, `createCallMatcher`, `parseSource`, `createFileParser`, `LineIndex`.
+* `formatReport` with `OUTPUT_FORMATS`, `isOutputFormat`, `ReportOptions`, `OutputFormat`.
+* Error classes `CommitSnifferError`, `ConfigError`, `GitError`, `UsageError`, and all report/config/rule types.
 
 ## Output formats & exit codes
 
@@ -227,7 +313,7 @@ bun run build       # Build dist/cli.js, dist/index.js and .d.ts files
 ```text
 src/
 ├── cli.ts                    # CLI entrypoint (cac)
-├── index.ts                  # Public library exports (defineConfig, runPreCommit, types)
+├── index.ts                  # Public library exports (defineConfig, defineRule, runPreCommit, loadConfig, formatReport, types)
 ├── engine.ts                 # Rule selection, execution, suppressions, policy evaluation, report building
 ├── types.ts                  # Core types (PreCommitFile, Finding, RunReport, ...)
 ├── errors.ts                 # Exit-code-2 error classes
@@ -237,9 +323,9 @@ src/
 │   ├── queries.ts            # Reusable AST matchers (env reads, static strings, property keys)
 │   └── suppressions.ts       # Inline ignore directive parsing and matching
 ├── config/
-│   ├── schema.ts             # Zod schema, defaults and rule catalog
+│   ├── schema.ts             # Zod schema, defaults, custom rule validation and rule catalog
 │   ├── loader.ts             # Loads .ts / .mjs / .json configs via jiti
-│   └── define.ts             # defineConfig helper
+│   └── define.ts             # defineConfig / defineRule helpers
 ├── context/
 │   ├── env-sources.ts        # .env / compose / wrangler / Zod env declaration extractors
 │   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
@@ -253,8 +339,9 @@ src/
 │   ├── repo-files.ts         # git ls-files listing for existing paired tests
 │   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree
 ├── rules/
-│   ├── types.ts              # RuleDefinition / RuleContext
+│   ├── types.ts              # RuleDefinition / RuleContext / CustomRuleConfig
 │   ├── registry.ts           # Built-in rule registry
+│   ├── find-added-calls.ts   # ctx.findAddedCalls: callee matching on added lines
 │   ├── file-finding.ts       # File-level finding helper (1:1 whole-file span)
 │   ├── deps-common.ts        # Shared dependency finding location helper
 │   ├── deps-install-script.ts

@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { ConfigError } from "../errors.js";
+import type {
+  CustomRuleCheck,
+  CustomRuleConfig,
+  ResolvedCustomRule,
+} from "../rules/types.js";
 import type { Severity } from "../types.js";
 
 /**
@@ -51,17 +56,19 @@ export interface ScopeConfig {
 
 export interface ResolvedConfig {
   ignore: string[];
-  rules: Record<RuleId, Severity>;
+  /** Effective severity overrides for built-in and custom rule IDs. */
+  rules: Record<string, Severity>;
   env: EnvConfig;
   deps: DepsConfig;
   scope: ScopeConfig;
-  customRules: unknown[];
+  customRules: ResolvedCustomRule[];
 }
 
 /** Configuration accepted from `commit-sniffer.config.ts` and friends. */
 export interface UserConfig {
   ignore?: string[];
-  rules?: Partial<Record<RuleId, Severity>>;
+  /** Severity overrides for built-in rule IDs and any custom rule IDs declared in `customRules`. */
+  rules?: Record<string, Severity>;
   env?: Partial<EnvConfig>;
   deps?: Partial<DepsConfig>;
   scope?: {
@@ -74,7 +81,7 @@ export interface UserConfig {
       requireTests?: boolean;
     }>;
   };
-  customRules?: unknown[];
+  customRules?: CustomRuleConfig[];
 }
 
 export const DEFAULT_IGNORE = [
@@ -112,23 +119,70 @@ const SensitiveZoneInputSchema = z
   })
   .strict();
 
+const CustomRuleIdSchema = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim() === value && value.trim() !== "", {
+    message: "Custom rule id must not be empty or have leading/trailing whitespace",
+  });
+
+const CustomRuleInputSchema = z
+  .object({
+    id: CustomRuleIdSchema,
+    severity: SeveritySchema.optional(),
+    description: z.string().optional(),
+    docs: z.string().optional(),
+    category: z.string().optional(),
+    matchFiles: z.array(z.string()).optional(),
+    check: z.unknown().optional(),
+  })
+  .passthrough()
+  .superRefine((rule, ctx) => {
+    if (typeof rule.check !== "function") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["check"],
+        message: `Custom rule "${rule.id}" must define a check(ctx) function`,
+      });
+    }
+  });
+
+const CustomRulesSchema = z.array(CustomRuleInputSchema).superRefine((rules, ctx) => {
+  const seen = new Set<string>();
+  rules.forEach((rule, index) => {
+    const id = rule.id;
+    if ((RULE_IDS as string[]).includes(id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [index, "id"],
+        message: `Custom rule id "${id}" conflicts with a built-in rule`,
+      });
+      return;
+    }
+    if (id === "suppression/no-reason") {
+      ctx.addIssue({
+        code: "custom",
+        path: [index, "id"],
+        message: `Custom rule id "${id}" is reserved`,
+      });
+      return;
+    }
+    if (seen.has(id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [index, "id"],
+        message: `Duplicate custom rule id "${id}"`,
+      });
+      return;
+    }
+    seen.add(id);
+  });
+});
+
 export const RawConfigSchema = z
   .object({
     ignore: z.array(z.string()).optional(),
-    rules: z
-      .record(z.string(), SeveritySchema)
-      .superRefine((rules, ctx) => {
-        for (const id of Object.keys(rules)) {
-          if (!(id in RULE_DEFAULTS)) {
-            ctx.addIssue({
-              code: "custom",
-              path: [id],
-              message: `Unknown rule id "${id}"`,
-            });
-          }
-        }
-      })
-      .optional(),
+    rules: z.record(z.string(), SeveritySchema).optional(),
     env: z
       .object({
         sources: z.array(z.string()).optional(),
@@ -153,19 +207,32 @@ export const RawConfigSchema = z
       })
       .strict()
       .optional(),
-    customRules: z.array(z.unknown()).optional(),
+    customRules: CustomRulesSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((config, ctx) => {
+    if (config.rules === undefined) return;
+    const customIds = new Set((config.customRules ?? []).map((rule) => rule.id));
+    for (const id of Object.keys(config.rules)) {
+      if (id in RULE_DEFAULTS) continue;
+      if (customIds.has(id)) continue;
+      ctx.addIssue({
+        code: "custom",
+        path: ["rules", id],
+        message: `Unknown rule id "${id}"`,
+      });
+    }
+  });
 
 export type RawConfig = z.infer<typeof RawConfigSchema>;
 
 export function resolveConfig(raw?: RawConfig): ResolvedConfig {
   const r = raw ?? {};
 
-  const rules: Record<RuleId, Severity> = { ...RULE_DEFAULTS };
+  const rules: Record<string, Severity> = { ...RULE_DEFAULTS };
   if (r.rules) {
     for (const [id, severity] of Object.entries(r.rules)) {
-      rules[id as RuleId] = severity;
+      rules[id] = severity;
     }
   }
 
@@ -195,7 +262,24 @@ export function resolveConfig(raw?: RawConfig): ResolvedConfig {
           }))
         : DEFAULT_SENSITIVE_ZONES.map((zone) => ({ ...zone })),
     },
-    customRules: r.customRules ? [...r.customRules] : [],
+    customRules: (r.customRules ?? []).map((rule) => {
+      const description = rule.description?.trim() || `Custom rule ${rule.id}`;
+      const docs =
+        rule.docs !== undefined && rule.docs.trim() !== ""
+          ? rule.docs
+          : rule.description?.trim()
+            ? rule.description
+            : `Custom rule \`${rule.id}\`.\n\nAdd a \`docs\` field to this custom rule's configuration to document it here.`;
+      return {
+        id: rule.id,
+        severity: rule.severity ?? "warn",
+        description,
+        docs,
+        category: rule.category?.trim() || "Custom",
+        matchFiles: rule.matchFiles ? [...rule.matchFiles] : [],
+        check: rule.check as CustomRuleCheck,
+      };
+    }),
   };
 }
 

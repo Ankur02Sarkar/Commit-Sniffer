@@ -1,7 +1,37 @@
-export { defineConfig } from "./config/define.js";
+// Public programmatic API for commit-sniffer.
+export { defineConfig, defineRule } from "./config/define.js";
 export { runPreCommit, type RunPreCommitOptions } from "./engine.js";
 export { VERSION } from "./version.js";
-export { RULE_DEFAULTS, RULE_IDS } from "./config/schema.js";
+
+// Configuration loading and validation.
+export { loadConfig, CONFIG_FILES, type LoadConfigOptions, type LoadedConfig } from "./config/loader.js";
+export {
+  DEFAULT_ENV_SOURCES,
+  DEFAULT_IGNORE,
+  DEFAULT_SENSITIVE_ZONES,
+  RULE_DEFAULTS,
+  RULE_IDS,
+  parseUserConfig,
+  resolveConfig,
+} from "./config/schema.js";
+
+// Rules registry and AST utilities (useful in custom rules and integrations).
+export { BUILTIN_RULES, getRule, listRules } from "./rules/registry.js";
+export { createCallMatcher, findAddedCallsInFiles } from "./rules/find-added-calls.js";
+export { LineIndex } from "./ast/line-index.js";
+export { createFileParser, parseSource } from "./ast/parser.js";
+
+// Reporters.
+export {
+  OUTPUT_FORMATS,
+  formatReport,
+  isOutputFormat,
+  type OutputFormat,
+  type ReportOptions,
+} from "./reporters/index.js";
+
+// Errors.
+export { CommitSnifferError, ConfigError, GitError, UsageError } from "./errors.js";
 
 export type {
   UserConfig,
@@ -12,7 +42,15 @@ export type {
   DepsConfig,
   ScopeConfig,
 } from "./config/schema.js";
-export type { RuleContext, RuleDefinition } from "./rules/types.js";
+export type {
+  AddedCallHit,
+  CustomRuleCheck,
+  CustomRuleConfig,
+  ResolvedCustomRule,
+  RuleContext,
+  RuleDefinition,
+} from "./rules/types.js";
+export type { AstComment, AstNode, ParsedFile, ParseFile } from "./ast/parser.js";
 export type {
   Severity,
   EffectiveSeverity,

@@ -4,12 +4,19 @@ import {
   suppressionMatches,
   type SuppressionDirective,
 } from "./ast/suppressions.js";
+import { matchesAnyPattern } from "./context/test-files.js";
 import { loadConfig } from "./config/loader.js";
-import { RULE_IDS, type ResolvedConfig, type RuleId } from "./config/schema.js";
+import {
+  parseUserConfig,
+  RULE_IDS,
+  type ResolvedConfig,
+  type UserConfig,
+} from "./config/schema.js";
 import { CommitSnifferError, UsageError } from "./errors.js";
 import { collectPreCommit, readBaseFile as readGitBaseFile } from "./git/pre-commit.js";
+import { findAddedCallsInFiles } from "./rules/find-added-calls.js";
 import { BUILTIN_RULES } from "./rules/registry.js";
-import type { RuleContext, RuleDefinition } from "./rules/types.js";
+import type { ResolvedCustomRule, RuleContext, RuleDefinition } from "./rules/types.js";
 import type {
   EffectiveSeverity,
   Finding,
@@ -28,6 +35,8 @@ export interface RunPreCommitOptions {
   files?: string[];
   /** Explicit path to a config file, overriding auto-discovery. */
   configPath?: string;
+  /** Inline configuration object (use for programmatic runs); mutually exclusive with `configPath`. */
+  config?: UserConfig;
   /** Treat warnings as policy violations (exit code 1). */
   strict?: boolean;
   /** Run only these rule IDs. */
@@ -45,6 +54,7 @@ export interface RunPreCommitOptions {
 interface SelectedRule {
   rule: RuleDefinition;
   severity: EffectiveSeverity;
+  custom?: ResolvedCustomRule;
 }
 
 /** Execute the pre-commit analysis pipeline and return a deterministic report. */
@@ -54,7 +64,15 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
   const target: TargetSpec = options.target ?? { mode: "pre-commit" };
   const strict = options.strict === true;
 
-  const { config } = await loadConfig({ cwd, configPath: options.configPath });
+  let config: ResolvedConfig;
+  if (options.config !== undefined) {
+    if (options.configPath !== undefined) {
+      throw new UsageError("Provide either `config` or `configPath`, not both");
+    }
+    config = parseUserConfig(options.config, "inline config");
+  } else {
+    config = (await loadConfig({ cwd, configPath: options.configPath })).config;
+  }
 
   if (options.maxFiles !== undefined) {
     if (!Number.isInteger(options.maxFiles) || options.maxFiles <= 0) {
@@ -81,20 +99,33 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
     baseFileCache.set(filePath, content ?? null);
     return content;
   };
-  const ctx: RuleContext = {
+  const createContext = (files: PreCommitFile[]): RuleContext => ({
     cwd: collection.root,
-    files: collection.files,
+    files,
     config,
     readFile: (path) => collection.contents.get(path),
     readBaseFile,
     parseFile,
-  };
+    findAddedCalls: (pattern) => findAddedCallsInFiles(files, parseFile, pattern),
+  });
+  const ctx = createContext(collection.files);
 
   const resultSets = await Promise.all(
-    selected.map(async ({ rule, severity }) => {
+    selected.map(async ({ rule, severity, custom }) => {
       let raw: RuleFinding[];
       try {
-        raw = await rule.check(ctx);
+        if (custom !== undefined) {
+          if (custom.matchFiles.length === 0) {
+            raw = await custom.check(ctx);
+          } else {
+            const scopedFiles = ctx.files.filter((file) =>
+              matchesAnyPattern(file.path, custom.matchFiles),
+            );
+            raw = scopedFiles.length === 0 ? [] : await custom.check(createContext(scopedFiles));
+          }
+        } else {
+          raw = await rule.check(ctx);
+        }
       } catch (err) {
         if (err instanceof CommitSnifferError) throw err;
         const message = err instanceof Error ? err.message : String(err);
@@ -102,6 +133,17 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
       }
       if (!Array.isArray(raw)) {
         throw new CommitSnifferError(`Rule ${rule.id} returned an invalid result (expected an array)`);
+      }
+      for (const [index, item] of raw.entries()) {
+        if (
+          item === null ||
+          typeof item !== "object" ||
+          typeof (item as { message?: unknown }).message !== "string"
+        ) {
+          throw new CommitSnifferError(
+            `Rule ${rule.id} returned an invalid finding at index ${index} (expected an object with a string message)`,
+          );
+        }
       }
       return { rule, severity, raw };
     }),
@@ -232,16 +274,17 @@ function selectRules(
 ): SelectedRule[] {
   const onlyList = options.only ?? [];
   const skipList = options.skip ?? [];
+  const customById = new Map(config.customRules.map((rule) => [rule.id, rule]));
 
   for (const id of [...onlyList, ...skipList]) {
-    if (!RULE_IDS.includes(id as RuleId)) {
+    if (!(RULE_IDS as readonly string[]).includes(id) && !customById.has(id)) {
       throw new UsageError(`Unknown rule id: ${id}`);
     }
   }
 
   const only = onlyList.length > 0 ? new Set(onlyList) : null;
   const skip = new Set(skipList);
-  const configured = config.rules as Record<string, Severity | undefined>;
+  const configured: Record<string, Severity | undefined> = config.rules;
 
   const selected: SelectedRule[] = [];
   for (const rule of BUILTIN_RULES) {
@@ -250,6 +293,25 @@ function selectRules(
     const severity = configured[rule.id] ?? rule.defaultSeverity;
     if (severity === "off") continue;
     selected.push({ rule, severity });
+  }
+
+  for (const custom of config.customRules) {
+    if (only !== null && !only.has(custom.id)) continue;
+    if (skip.has(custom.id)) continue;
+    const severity = configured[custom.id] ?? custom.severity;
+    if (severity === "off") continue;
+    selected.push({
+      rule: {
+        id: custom.id,
+        category: custom.category,
+        defaultSeverity: custom.severity === "off" ? "warn" : custom.severity,
+        summary: custom.description,
+        docs: custom.docs,
+        check: () => [],
+      },
+      severity,
+      custom,
+    });
   }
   return selected;
 }

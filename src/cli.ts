@@ -223,7 +223,14 @@ async function runRules(options: Record<string, unknown>): Promise<void> {
     throw new UsageError(`Unknown format "${format}". Expected one of: pretty, json`);
   }
 
-  const rows = BUILTIN_RULES.map((rule) => {
+  const rows: Array<{
+    id: string;
+    severity: Severity;
+    defaultSeverity: Severity;
+    category: string;
+    description: string;
+    custom?: boolean;
+  }> = BUILTIN_RULES.map((rule) => {
     const severity = effectiveSeverity(config, rule.id, rule.defaultSeverity);
     return {
       id: rule.id,
@@ -233,6 +240,16 @@ async function runRules(options: Record<string, unknown>): Promise<void> {
       description: rule.summary,
     };
   });
+  for (const custom of config.customRules) {
+    rows.push({
+      id: custom.id,
+      severity: effectiveSeverity(config, custom.id, custom.severity),
+      defaultSeverity: custom.severity,
+      category: custom.category,
+      description: custom.description,
+      custom: true,
+    });
+  }
 
   if (format === "json") {
     process.stdout.write(`${JSON.stringify({ version: VERSION, rules: rows }, null, 2)}\n`);
@@ -281,7 +298,9 @@ async function runExplain(ruleId: string, options: Record<string, unknown>): Pro
   const { config } = await loadConfig({ cwd, configPath });
 
   const rule = getRule(ruleId);
-  if (rule === undefined) {
+  const custom =
+    rule === undefined ? config.customRules.find((candidate) => candidate.id === ruleId) : undefined;
+  if (rule === undefined && custom === undefined) {
     if ((RULE_IDS as string[]).includes(ruleId)) {
       throw new UsageError(`Rule "${ruleId}" is not available in this build yet.`);
     }
@@ -290,19 +309,25 @@ async function runExplain(ruleId: string, options: Record<string, unknown>): Pro
     );
   }
 
-  const configured = effectiveSeverity(config, rule.id, rule.defaultSeverity);
+  const defaultSeverity: Severity =
+    rule !== undefined ? rule.defaultSeverity : (custom as NonNullable<typeof custom>).severity;
+  const configured = effectiveSeverity(config, ruleId, defaultSeverity);
+  const category = rule !== undefined ? rule.category : (custom as NonNullable<typeof custom>).category;
+  const summary = rule !== undefined ? rule.summary : (custom as NonNullable<typeof custom>).description;
+  const docs = rule !== undefined ? rule.docs : (custom as NonNullable<typeof custom>).docs;
+
   const c = createPalette(resolveColor(options.color !== false, "pretty", false));
   const coloredSeverity =
     configured === "error" ? c.red(configured) : configured === "warn" ? c.yellow(configured) : c.dim(configured);
 
   const lines: string[] = [];
-  lines.push(`${c.bold(rule.id)} ${c.dim("—")} ${c.dim(rule.category)}`);
+  lines.push(`${c.bold(ruleId)} ${c.dim("—")} ${c.dim(category)}`);
   lines.push(
-    `${c.dim("  Severity: ")}${coloredSeverity}${c.dim(` (default: ${rule.defaultSeverity})`)}`,
+    `${c.dim("  Severity: ")}${coloredSeverity}${c.dim(` (default: ${defaultSeverity})`)}`,
   );
-  lines.push(`${c.dim("  Summary:  ")}${rule.summary}`);
+  lines.push(`${c.dim("  Summary:  ")}${summary}`);
   lines.push("");
-  lines.push(rule.docs);
+  lines.push(docs);
   process.stdout.write(`${lines.join("\n")}\n`);
 }
 

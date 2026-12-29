@@ -1,6 +1,22 @@
 import type { ParsedFile } from "../ast/parser.js";
 import type { ResolvedConfig } from "../config/schema.js";
-import type { EffectiveSeverity, PreCommitFile, RuleFinding } from "../types.js";
+import type { EffectiveSeverity, PreCommitFile, RuleFinding, Severity } from "../types.js";
+
+/** A call (or constructor call) matched by `ctx.findAddedCalls` on an added line. */
+export interface AddedCallHit {
+  /** Repository-relative file path. */
+  file: string;
+  /** 1-based line of the call expression start. */
+  line: number;
+  /** 1-based column of the call expression start. */
+  column: number;
+  /** Last line of the call expression span. */
+  endLine: number;
+  /** Dotted callee chain, e.g. `console.log` or `cp.execSync`. */
+  callee: string;
+  /** Trimmed text of the line where the call starts. */
+  excerpt: string;
+}
 
 export interface RuleContext {
   /** Absolute path to the repository root. */
@@ -21,6 +37,13 @@ export interface RuleContext {
    * Returns undefined for non-JS files, binaries, deleted files and missing contents.
    */
   parseFile(path: string): ParsedFile | undefined;
+  /**
+   * Find calls in JS-like pre-commit files whose dotted callee chain matches one of
+   * the given patterns and whose call expression intersects an added line.
+   * Patterns are exact callee chains (`console.log`) or glob-like with `*`
+   * (`console.*`, `*.execSync`).
+   */
+  findAddedCalls(pattern: string | readonly string[]): AddedCallHit[];
 }
 
 export interface RuleDefinition {
@@ -33,4 +56,34 @@ export interface RuleDefinition {
   /** Markdown documentation used by `commit-sniffer explain <rule-id>`. */
   docs: string;
   check(ctx: RuleContext): RuleFinding[] | Promise<RuleFinding[]>;
+}
+
+/** A user-defined rule registered through `customRules` in the config file. */
+export type CustomRuleCheck = (ctx: RuleContext) => RuleFinding[] | Promise<RuleFinding[]>;
+
+export interface CustomRuleConfig {
+  /** Unique rule identifier, e.g. `custom/no-console-in-api`. */
+  id: string;
+  /** Default severity; defaults to `"warn"`. Overridable via `rules[id]`. */
+  severity?: Severity;
+  /** One-line description shown by `commit-sniffer rules`. */
+  description?: string;
+  /** Longer documentation shown by `commit-sniffer explain <id>`. */
+  docs?: string;
+  /** Category label shown in reports; defaults to `"Custom"`. */
+  category?: string;
+  /** Optional globs restricting `ctx.files` to matching files. Empty/omitted runs on all files. */
+  matchFiles?: string[];
+  check: CustomRuleCheck;
+}
+
+/** Normalized custom rule as resolved from user configuration. */
+export interface ResolvedCustomRule {
+  id: string;
+  severity: Severity;
+  description: string;
+  docs: string;
+  category: string;
+  matchFiles: string[];
+  check: CustomRuleCheck;
 }

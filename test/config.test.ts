@@ -73,12 +73,23 @@ describe("config schema", () => {
           { name: "Authentication", pattern: "src/auth/**", requireTests: true },
         ],
       },
-      customRules: [{ id: "custom/no-console-in-api", severity: "warn" }],
+      customRules: [
+        {
+          id: "custom/no-console-in-api",
+          severity: "warn",
+          description: "Avoid raw console.log in API routes; use structured logger.",
+          matchFiles: ["src/app/api/**/*.ts"],
+          check: () => [],
+        },
+      ],
     });
     expect(cfg.rules["types/type-escape"]).toBe("off");
     expect(cfg.scope.sensitiveZones).toHaveLength(1);
     expect(cfg.scope.sensitiveZones[0]!.requireTests).toBe(true);
     expect(cfg.customRules).toHaveLength(1);
+    expect(cfg.customRules[0]!.id).toBe("custom/no-console-in-api");
+    expect(cfg.customRules[0]!.matchFiles).toEqual(["src/app/api/**/*.ts"]);
+    expect(typeof cfg.customRules[0]!.check).toBe("function");
   });
 
   test("rejects unknown rule ids and invalid values with readable errors", () => {
