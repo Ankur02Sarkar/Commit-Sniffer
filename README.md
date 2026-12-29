@@ -77,6 +77,9 @@ Every rule has a unique ID, default severity (`error` | `warn` | `off`), and a d
 | Rule ID | Category | Default | What It Catches |
 | :--- | :--- | :---: | :--- |
 | `env/undeclared-var` | Runtime Safety | `error` | References to env vars missing from `.env.example`, compose, `wrangler.toml`, or Zod env schemas. |
+| `deps/install-script` | Supply Chain | `error` | Newly added or bumped packages that declare lifecycle install scripts (offline). |
+| `deps/unpinned-or-suspicious` | Supply Chain | `warn` | Wildcard (`*`, `latest`, `1.x`), git URL, or non-allowlisted dependencies added in the pre-commit. |
+| `deps/lockfile-drift` | Supply Chain | `error` | `package.json` dependency changes without updating `bun.lock`, `package-lock.json`, or `pnpm-lock.yaml`. |
 | `scope/blast-radius` | Governance | `warn` | Pre-commit exceeds configured file spread or added-line thresholds (classic agent runaway edit). |
 
 Run `commit-sniffer rules` to list rules and their effective severities, and `commit-sniffer explain <rule-id>` for docs and remediation advice.
@@ -91,6 +94,14 @@ Run `commit-sniffer rules` to list rules and their effective severities, and `co
 * Any configured Zod schema file such as `src/env.ts` (keys of root `z.object({...})` / `z.strictObject` / `z.looseObject` calls)
 
 Built-in runtime variables (`NODE_ENV`, `CI`, `TZ`, `PORT`, `PWD`, `HOME`, `BUN_ENV`) and `env.ignoreVars` are always allowed. When an undeclared name is close to a declared one, the finding suggests the closest match.
+
+### Dependency and supply-chain checks
+
+All dependency rules compare every touched `package.json` (root or workspace) against its baseline version — `HEAD` for default/staged modes, the index for `--working`, the merge-base for `--base`, and the first parent for `--commit`. Untracked manifests are compared against an empty manifest.
+
+* **`deps/install-script`** inspects new and version-bumped packages across `dependencies`, `devDependencies`, `optionalDependencies`, and `peerDependencies`. Fully offline, it reads lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`) from `node_modules/<pkg>/package.json` (including package-local `node_modules` for workspace manifests) and install-script flags from lockfiles (`bun.lock` / `package-lock.json` `hasInstallScript`, `pnpm-lock.yaml` `requiresBuild`). Packages in `deps.allowInstallScripts` are skipped.
+* **`deps/unpinned-or-suspicious`** flags wildcard specifiers (`*`, `latest`, `x`, `1.x`, `1.2.*`) and git URLs (`git+…`, `git://…`, `git@…`, `github:`, `gitlab:`, `bitbucket:`, github/gitlab/bitbucket https URLs, `*.git` URLs). Set `deps.blockUnpinned: false` to allow wildcards while still flagging git URLs. When `deps.allowlist` is non-empty, only listed packages are allowed without warning.
+* **`deps/lockfile-drift`** requires at least one supported lockfile file (`bun.lock`, `package-lock.json`, `pnpm-lock.yaml`) to be added or modified in the same pre-commit whenever any dependency section of a touched `package.json` changes (added, bumped, or removed). Non-dependency edits such as scripts or version do not require a lockfile update.
 
 ## Inline suppressions
 
@@ -198,13 +209,20 @@ src/
 │   ├── loader.ts             # Loads .ts / .mjs / .json configs via jiti
 │   └── define.ts             # defineConfig helper
 ├── context/
-│   └── env-sources.ts        # .env / compose / wrangler / Zod env declaration extractors
+│   ├── env-sources.ts        # .env / compose / wrangler / Zod env declaration extractors
+│   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
+│   ├── lockfiles.ts          # JSONC + bun.lock / package-lock.json / pnpm-lock.yaml script flags
+│   └── install-scripts.ts    # node_modules + lockfile install-script evidence
 ├── git/
 │   ├── exec.ts               # git subprocess wrapper
-│   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents
+│   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree
 ├── rules/
 │   ├── types.ts              # RuleDefinition / RuleContext
 │   ├── registry.ts           # Built-in rule registry
+│   ├── deps-common.ts        # Shared dependency finding location helper
+│   ├── deps-install-script.ts
+│   ├── deps-unpinned-suspicious.ts
+│   ├── deps-lockfile-drift.ts
 │   ├── env-undeclared.ts     # env/undeclared-var rule
 │   └── scope-blast-radius.ts # scope/blast-radius rule
 └── reporters/

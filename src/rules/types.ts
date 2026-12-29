@@ -11,6 +11,12 @@ export interface RuleContext {
   /** UTF-8 content of an analyzable pre-commit file, or undefined (deleted, binary, missing). */
   readFile(path: string): string | undefined;
   /**
+   * Content of a file in the pre-commit baseline (the "before" side of the diff):
+   * HEAD for default/staged modes, the index for --working, the merge-base for --base,
+   * the first parent for --commit. Returns undefined when the file did not exist there.
+   */
+  readBaseFile(path: string): Promise<string | undefined>;
+  /**
    * Lazily parse a JS/TS/JSX/TSX pre-commit file (cached across rules).
    * Returns undefined for non-JS files, binaries, deleted files and missing contents.
    */

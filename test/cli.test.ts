@@ -472,6 +472,7 @@ describe("CLI: rules and explain commands", () => {
       expect(text.stdout).toContain("scope/blast-radius");
       expect(text.stdout).toContain("off");
       expect(text.stdout).toContain("Governance");
+      expect(text.stdout).toContain("deps/install-script");
 
       const configured = runCli(repo.dir, ["rules"]); // default on
       expect(configured.status).toBe(0);
@@ -489,7 +490,13 @@ describe("CLI: rules and explain commands", () => {
         }>;
       };
       expect(parsed.version).toBe("0.1.0");
-      expect(parsed.rules).toHaveLength(2);
+      expect(parsed.rules.map((r) => r.id)).toEqual([
+        "env/undeclared-var",
+        "deps/install-script",
+        "deps/unpinned-or-suspicious",
+        "deps/lockfile-drift",
+        "scope/blast-radius",
+      ]);
       expect(parsed.rules.find((r) => r.id === "scope/blast-radius")).toMatchObject({
         severity: "off",
         defaultSeverity: "warn",
@@ -499,6 +506,21 @@ describe("CLI: rules and explain commands", () => {
         severity: "error",
         defaultSeverity: "error",
         category: "Runtime Safety",
+      });
+      expect(parsed.rules.find((r) => r.id === "deps/install-script")).toMatchObject({
+        severity: "error",
+        defaultSeverity: "error",
+        category: "Supply Chain",
+      });
+      expect(parsed.rules.find((r) => r.id === "deps/unpinned-or-suspicious")).toMatchObject({
+        severity: "warn",
+        defaultSeverity: "warn",
+        category: "Supply Chain",
+      });
+      expect(parsed.rules.find((r) => r.id === "deps/lockfile-drift")).toMatchObject({
+        severity: "error",
+        defaultSeverity: "error",
+        category: "Supply Chain",
       });
 
       const badFormat = runCli(repo.dir, ["rules", "--format", "xml"]);

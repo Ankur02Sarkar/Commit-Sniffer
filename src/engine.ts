@@ -7,7 +7,7 @@ import {
 import { loadConfig } from "./config/loader.js";
 import { RULE_IDS, type ResolvedConfig, type RuleId } from "./config/schema.js";
 import { CommitSnifferError, UsageError } from "./errors.js";
-import { collectPreCommit } from "./git/pre-commit.js";
+import { collectPreCommit, readBaseFile as readGitBaseFile } from "./git/pre-commit.js";
 import { BUILTIN_RULES } from "./rules/registry.js";
 import type { RuleContext, RuleDefinition } from "./rules/types.js";
 import type {
@@ -73,11 +73,20 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
   });
 
   const parseFile = createFileParser(collection.contents);
+  const baseFileCache = new Map<string, string | null>();
+  const readBaseFile = async (filePath: string): Promise<string | undefined> => {
+    const cached = baseFileCache.get(filePath);
+    if (cached !== undefined) return cached ?? undefined;
+    const content = await readGitBaseFile(collection.root, collection.baseSource, filePath);
+    baseFileCache.set(filePath, content ?? null);
+    return content;
+  };
   const ctx: RuleContext = {
     cwd: collection.root,
     files: collection.files,
     config,
     readFile: (path) => collection.contents.get(path),
+    readBaseFile,
     parseFile,
   };
 

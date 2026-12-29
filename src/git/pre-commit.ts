@@ -12,6 +12,12 @@ export interface CollectOptions {
   fileGlobs?: string[];
 }
 
+/** The tree the pre-commit diff is computed against (used to read the "before" version of files). */
+export type BaseContentSource =
+  | { kind: "none" }
+  | { kind: "index" }
+  | { kind: "rev"; rev: string };
+
 export interface PreCommitCollection {
   /** Absolute path to the repository root. */
   root: string;
@@ -19,6 +25,8 @@ export interface PreCommitCollection {
   files: PreCommitFile[];
   /** UTF-8 contents for analyzable files (non-binary, non-deleted), keyed by path. */
   contents: Map<string, string>;
+  /** Where the pre-commit baseline ("before") content lives. */
+  baseSource: BaseContentSource;
 }
 
 type ContentSource = "worktree" | "index" | { rev: string };
@@ -26,6 +34,7 @@ type ContentSource = "worktree" | "index" | { rev: string };
 interface ResolvedTarget {
   diffArgs: string[];
   contentSource: ContentSource;
+  baseSource: BaseContentSource;
   listUntracked: boolean;
 }
 
@@ -82,6 +91,7 @@ async function resolveTarget(root: string, target: TargetSpec): Promise<Resolved
         // Unborn HEAD (fresh repo): compare the index against the empty tree.
         diffArgs: head ? ["diff", "HEAD", ...DIFF_COMMON] : ["diff", "--cached", ...DIFF_COMMON],
         contentSource: "worktree",
+        baseSource: head ? { kind: "rev", rev: head } : { kind: "none" },
         listUntracked: true,
       };
     }
@@ -89,14 +99,18 @@ async function resolveTarget(root: string, target: TargetSpec): Promise<Resolved
       return {
         diffArgs: ["diff", ...DIFF_COMMON],
         contentSource: "worktree",
+        baseSource: { kind: "index" },
         listUntracked: false,
       };
-    case "staged":
+    case "staged": {
+      const head = await revParse(root, "HEAD^{commit}");
       return {
         diffArgs: ["diff", "--cached", ...DIFF_COMMON],
         contentSource: "index",
+        baseSource: head ? { kind: "rev", rev: head } : { kind: "none" },
         listUntracked: false,
       };
+    }
     case "base": {
       const base = target.base;
       if (!base) throw new GitError("Missing base ref for --base mode");
@@ -106,9 +120,15 @@ async function resolveTarget(root: string, target: TargetSpec): Promise<Resolved
       if ((await revParse(root, "HEAD^{commit}")) === null) {
         throw new GitError("Cannot compare against a base ref because HEAD does not exist");
       }
+      const mergeBaseRes = await runGit(["merge-base", base, "HEAD"], root);
+      const mergeBase = mergeBaseRes.stdout.toString("utf8").trim();
+      if (mergeBaseRes.exitCode !== 0 || mergeBase === "") {
+        throw new GitError(`Cannot find a merge-base between ${base} and HEAD`);
+      }
       return {
-        diffArgs: ["diff", `${base}...HEAD`, ...DIFF_COMMON],
+        diffArgs: ["diff", mergeBase, "HEAD", ...DIFF_COMMON],
         contentSource: { rev: "HEAD" },
+        baseSource: { kind: "rev", rev: mergeBase },
         listUntracked: false,
       };
     }
@@ -124,10 +144,24 @@ async function resolveTarget(root: string, target: TargetSpec): Promise<Resolved
       return {
         diffArgs,
         contentSource: { rev: sha },
+        baseSource: parent ? { kind: "rev", rev: parent } : { kind: "none" },
         listUntracked: false,
       };
     }
   }
+}
+
+/** Read a file's content from the pre-commit baseline tree (undefined when it did not exist). */
+export async function readBaseFile(
+  root: string,
+  base: BaseContentSource,
+  filePath: string,
+): Promise<string | undefined> {
+  if (base.kind === "none") return undefined;
+  const spec = base.kind === "index" ? `:${filePath}` : `${base.rev}:${filePath}`;
+  const res = await runGit(["show", spec], root);
+  if (res.exitCode !== 0) return undefined;
+  return res.stdout.toString("utf8");
 }
 
 async function revParse(root: string, rev: string): Promise<string | null> {
@@ -205,7 +239,7 @@ async function buildCollection(
   }
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { root, files, contents };
+  return { root, files, contents, baseSource: resolved.baseSource };
 }
 
 async function readContent(
