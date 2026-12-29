@@ -1,15 +1,41 @@
 {
   "name": "commit-sniffer",
-  "module": "index.ts",
-  "type": "module",
   "version": "0.1.0",
+  "description": "Deterministic pre-commit, CI, and AI-agent policy gate for files about to be committed",
+  "type": "module",
+  "bin": {
+    "commit-sniffer": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
-    "typecheck": "bun check"
+    "dev": "bun run src/cli.ts",
+    "build": "rm -rf dist && bun build src/cli.ts src/index.ts --outdir dist --target node --format esm --packages external && tsc -p tsconfig.build.json",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "prepublishOnly": "bun run typecheck && bun run test && bun run build"
+  },
+  "dependencies": {
+    "cac": "^7.1.1",
+    "jiti": "^2.7.0",
+    "picomatch": "^4.0.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "latest"
-  },
-  "peerDependencies": {
-    "typescript": "^7"
+    "@types/bun": "latest",
+    "@types/picomatch": "^4.0.3",
+    "typescript": "^7.1.2"
   }
 }
