@@ -72,13 +72,16 @@ export function createFileParser(contents: ReadonlyMap<string, string>): ParseFi
   };
 }
 
-function asNode(value: unknown): AstNode | null {
+/** Narrow an unknown value to an AST node (type/start/end present). */
+export function asAstNode(value: unknown): AstNode | null {
   if (value === null || typeof value !== "object") return null;
   const candidate = value as { type?: unknown; start?: unknown; end?: unknown };
   if (typeof candidate.type !== "string") return null;
   if (typeof candidate.start !== "number" || typeof candidate.end !== "number") return null;
   return value as AstNode;
 }
+
+const asNode = asAstNode;
 
 /** Direct AST children of a node, in source order. */
 export function childNodes(node: AstNode): AstNode[] {

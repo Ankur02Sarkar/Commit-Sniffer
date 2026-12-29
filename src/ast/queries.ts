@@ -1,4 +1,4 @@
-import { walkAst, type AstNode } from "./parser.js";
+import { asAstNode as asNode, walkAst, type AstNode } from "./parser.js";
 
 export type EnvObjectKind = "process.env" | "Bun.env" | "import.meta.env";
 
@@ -10,14 +10,6 @@ export interface EnvReference {
   /** UTF-16 offset of the name token, used for line/column reporting. */
   start: number;
   end: number;
-}
-
-function asNode(value: unknown): AstNode | null {
-  if (value === null || typeof value !== "object") return null;
-  const candidate = value as { type?: unknown; start?: unknown; end?: unknown };
-  if (typeof candidate.type !== "string") return null;
-  if (typeof candidate.start !== "number" || typeof candidate.end !== "number") return null;
-  return value as AstNode;
 }
 
 /** Unwrap expression wrappers that do not change the referenced value. */
@@ -69,6 +61,51 @@ export function propertyKeyName(key: AstNode | null, computed: boolean): string 
     return null;
   }
   return staticStringValue(key);
+}
+
+/**
+ * Dotted chain of identifiers/member accesses, e.g. `child_process.execSync`,
+ * `Bun.$`, `db.query`, `document.write`. Computed static string keys are included.
+ * Returns null for dynamic expressions (calls, computed variables, ...).
+ */
+export function memberChain(value: unknown): string | null {
+  const node = unwrapExpression(value);
+  if (node === null) return null;
+  if (node.type === "Identifier") {
+    return typeof node.name === "string" ? node.name : null;
+  }
+  if (node.type === "MetaProperty") {
+    const meta = asNode(node.meta);
+    const property = asNode(node.property);
+    if (
+      meta?.type === "Identifier" &&
+      property?.type === "Identifier" &&
+      typeof meta.name === "string" &&
+      typeof property.name === "string"
+    ) {
+      return `${meta.name}.${property.name}`;
+    }
+    return null;
+  }
+  if (node.type === "MemberExpression") {
+    const object = memberChain(node.object);
+    if (object === null) return null;
+    const property = propertyKeyName(asNode(node.property), node.computed === true);
+    if (property === null) return null;
+    return `${object}.${property}`;
+  }
+  return null;
+}
+
+/** True when the value is a template literal containing at least one `${...}` expression. */
+export function templateHasExpressions(value: unknown): boolean {
+  const node = unwrapExpression(value);
+  return (
+    node !== null &&
+    node.type === "TemplateLiteral" &&
+    Array.isArray(node.expressions) &&
+    node.expressions.length > 0
+  );
 }
 
 function memberPropertyName(member: AstNode): string | null {

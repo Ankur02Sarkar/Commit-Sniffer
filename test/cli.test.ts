@@ -495,8 +495,20 @@ describe("CLI: rules and explain commands", () => {
         "deps/install-script",
         "deps/unpinned-or-suspicious",
         "deps/lockfile-drift",
+        "security/unsafe-sink",
         "scope/blast-radius",
+        "tests/test-sabotage",
       ]);
+      expect(parsed.rules.find((r) => r.id === "security/unsafe-sink")).toMatchObject({
+        severity: "error",
+        defaultSeverity: "error",
+        category: "Security",
+      });
+      expect(parsed.rules.find((r) => r.id === "tests/test-sabotage")).toMatchObject({
+        severity: "error",
+        defaultSeverity: "error",
+        category: "Quality",
+      });
       expect(parsed.rules.find((r) => r.id === "scope/blast-radius")).toMatchObject({
         severity: "off",
         defaultSeverity: "warn",
@@ -545,7 +557,7 @@ describe("CLI: rules and explain commands", () => {
       expect(unknown.status).toBe(2);
       expect(unknown.stderr).toContain('Unknown rule id "nope/rule"');
 
-      const notYet = runCli(repo.dir, ["explain", "security/unsafe-sink"]);
+      const notYet = runCli(repo.dir, ["explain", "security/hardcoded-secret"]);
       expect(notYet.status).toBe(2);
       expect(notYet.stderr).toContain("not available in this build yet");
 

@@ -39,6 +39,8 @@ export interface RuleFinding {
   file?: string;
   line?: number;
   column?: number;
+  /** Last line of a multi-line node span (used to match inline suppressions). */
+  endLine?: number;
   message: string;
   suggestion?: string;
   excerpt?: string;
@@ -52,6 +54,7 @@ export interface Finding {
   file?: string;
   line?: number;
   column?: number;
+  endLine?: number;
   message: string;
   suggestion?: string;
   excerpt?: string;

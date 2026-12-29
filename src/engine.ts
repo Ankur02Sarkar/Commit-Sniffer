@@ -119,6 +119,7 @@ export async function runPreCommit(options: RunPreCommitOptions = {}): Promise<R
       if (item.file !== undefined) finding.file = item.file;
       if (item.line !== undefined) finding.line = item.line;
       if (item.column !== undefined) finding.column = item.column;
+      if (item.endLine !== undefined) finding.endLine = item.endLine;
       if (item.suggestion !== undefined) finding.suggestion = item.suggestion;
       if (item.excerpt !== undefined) finding.excerpt = item.excerpt;
       findings.push(finding);
@@ -207,11 +208,17 @@ function applySuppressions(
       finding.file !== undefined && finding.line !== undefined
         ? directivesByFile.get(finding.file)
         : undefined;
+    const startLine = finding.line;
+    const endLine = finding.endLine ?? finding.line;
     const suppressed =
       directives !== undefined &&
+      startLine !== undefined &&
+      endLine !== undefined &&
       directives.some(
         (directive) =>
-          directive.targetLine === finding.line && suppressionMatches(directive, finding.ruleId),
+          directive.targetLine >= startLine &&
+          directive.targetLine <= endLine &&
+          suppressionMatches(directive, finding.ruleId),
       );
     if (!suppressed) kept.push(finding);
   }

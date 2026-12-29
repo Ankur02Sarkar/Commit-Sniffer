@@ -80,7 +80,9 @@ Every rule has a unique ID, default severity (`error` | `warn` | `off`), and a d
 | `deps/install-script` | Supply Chain | `error` | Newly added or bumped packages that declare lifecycle install scripts (offline). |
 | `deps/unpinned-or-suspicious` | Supply Chain | `warn` | Wildcard (`*`, `latest`, `1.x`), git URL, or non-allowlisted dependencies added in the pre-commit. |
 | `deps/lockfile-drift` | Supply Chain | `error` | `package.json` dependency changes without updating `bun.lock`, `package-lock.json`, or `pnpm-lock.yaml`. |
+| `security/unsafe-sink` | Security | `error` | New XSS (`dangerouslySetInnerHTML`, `.innerHTML`/`.outerHTML`, `document.write`), code-execution (`eval`, `Function`, string `setTimeout`/`setInterval`), command-injection (`exec`, `execSync`, `Bun.spawn`, `Bun.$`) and SQL-injection sinks. |
 | `scope/blast-radius` | Governance | `warn` | Pre-commit exceeds configured file spread or added-line thresholds (classic agent runaway edit). |
+| `tests/test-sabotage` | Quality | `error` | Newly introduced `.skip`/`.only`/`todo`/`xit`/`xtest`/`xdescribe`, removed assertions with no new ones added, and unexplained `@ts-nocheck`/`@ts-ignore`/`eslint-disable`/`biome-ignore` directives. |
 
 Run `commit-sniffer rules` to list rules and their effective severities, and `commit-sniffer explain <rule-id>` for docs and remediation advice.
 
@@ -103,6 +105,15 @@ All dependency rules compare every touched `package.json` (root or workspace) ag
 * **`deps/unpinned-or-suspicious`** flags wildcard specifiers (`*`, `latest`, `x`, `1.x`, `1.2.*`) and git URLs (`git+…`, `git://…`, `git@…`, `github:`, `gitlab:`, `bitbucket:`, github/gitlab/bitbucket https URLs, `*.git` URLs). Set `deps.blockUnpinned: false` to allow wildcards while still flagging git URLs. When `deps.allowlist` is non-empty, only listed packages are allowed without warning.
 * **`deps/lockfile-drift`** requires at least one supported lockfile file (`bun.lock`, `package-lock.json`, `pnpm-lock.yaml`) to be added or modified in the same pre-commit whenever any dependency section of a touched `package.json` changes (added, bumped, or removed). Non-dependency edits such as scripts or version do not require a lockfile update.
 
+### Security sinks and test sabotage
+
+* **`security/unsafe-sink`** inspects AST nodes intersecting added lines (comments and strings never match as code):
+  * XSS: JSX `dangerouslySetInnerHTML`, assignments to `.innerHTML`/`.outerHTML`, `document.write(...)`
+  * Code execution: `eval(...)` (incl. `globalThis`/`window`), `Function(...)`/`new Function(...)`, `setTimeout`/`setInterval` with a string or template first argument
+  * Command injection: `exec`/`execSync`/`Bun.spawn`/`Bun.spawnSync`/`Bun.$` when the command argument interpolates values (template literals, string concatenation, or arrays/objects containing them)
+  * SQL injection: interpolated template literals passed to `.query(...)`, `.execute(...)`, or `.raw(...)`, unless using a recognized safe SQL tag (`sql`, `*.sql` such as `Prisma.sql`, `sqltag`)
+* **`tests/test-sabotage`** flags newly added `test.skip`/`it.skip`/`describe.skip`, `.only`, `test.todo`, `xit`/`xtest`/`xdescribe` (plus `xcontext`/`xspecify`); `expect(...)`/`assert.*` assertions removed from test files without any new assertions added; and `@ts-nocheck`, `@ts-ignore`, `eslint-disable`, or `biome-ignore` comments without a justification (`-- reason` or `: reason`; `@ts-*` also accept trailing text).
+
 ## Inline suppressions
 
 Suppress a finding on the immediately following line:
@@ -113,6 +124,7 @@ return <div dangerouslySetInnerHTML={{ __html: cleanHtml }} />;
 ```
 
 * Omit rule IDs (or use `*`) to suppress every rule on the next line; use `security/*` to target a category.
+* For multi-line findings, the directive also applies when its target line falls anywhere inside the finding's node span (for example, on the line before a multi-line `db.execute(...)` call or before its template argument).
 * Directives without a `-- reason` still suppress, but under `--strict` they emit a `suppression/no-reason` warning and fail the run.
 
 ## Configuration
@@ -212,7 +224,8 @@ src/
 │   ├── env-sources.ts        # .env / compose / wrangler / Zod env declaration extractors
 │   ├── manifests.ts          # package.json baseline diff, dependency changes, entry positions
 │   ├── lockfiles.ts          # JSONC + bun.lock / package-lock.json / pnpm-lock.yaml script flags
-│   └── install-scripts.ts    # node_modules + lockfile install-script evidence
+│   ├── install-scripts.ts    # node_modules + lockfile install-script evidence
+│   └── test-files.ts         # Test file path heuristic
 ├── git/
 │   ├── exec.ts               # git subprocess wrapper
 │   └── pre-commit.ts         # Pre-commit intake: modes, unified=0 parsing, ranges, contents, baseline tree
@@ -224,6 +237,8 @@ src/
 │   ├── deps-unpinned-suspicious.ts
 │   ├── deps-lockfile-drift.ts
 │   ├── env-undeclared.ts     # env/undeclared-var rule
+│   ├── security-unsafe-sink.ts # security/unsafe-sink rule
+│   ├── tests-sabotage.ts     # tests/test-sabotage rule
 │   └── scope-blast-radius.ts # scope/blast-radius rule
 └── reporters/
     ├── pretty.ts

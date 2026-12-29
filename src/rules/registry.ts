@@ -3,6 +3,8 @@ import { depsLockfileDriftRule } from "./deps-lockfile-drift.js";
 import { depsUnpinnedSuspiciousRule } from "./deps-unpinned-suspicious.js";
 import { envUndeclaredRule } from "./env-undeclared.js";
 import { blastRadiusRule } from "./scope-blast-radius.js";
+import { securityUnsafeSinkRule } from "./security-unsafe-sink.js";
+import { testsSabotageRule } from "./tests-sabotage.js";
 import type { RuleDefinition } from "./types.js";
 
 /** All built-in rules, in documentation order. */
@@ -11,7 +13,9 @@ export const BUILTIN_RULES: RuleDefinition[] = [
   depsInstallScriptRule,
   depsUnpinnedSuspiciousRule,
   depsLockfileDriftRule,
+  securityUnsafeSinkRule,
   blastRadiusRule,
+  testsSabotageRule,
 ];
 
 export function listRules(): RuleDefinition[] {
