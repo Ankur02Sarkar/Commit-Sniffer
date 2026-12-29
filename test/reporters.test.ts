@@ -7,7 +7,7 @@ import type { RunReport } from "../src/types.js";
 
 function makeReport(overrides: Partial<RunReport> = {}): RunReport {
   return {
-    version: "0.1.0",
+    version: "0.2.0",
     mode: "pre-commit",
     strict: false,
     ok: false,
@@ -54,7 +54,7 @@ describe("pretty reporter", () => {
     const lines = output.split("\n");
 
     expect(lines[0]).toBe(
-      "commit-sniffer v0.1.0  •  mode: pre-commit  •  3 pre-commit files (64ms)",
+      "commit-sniffer v0.2.0  •  mode: pre-commit  •  3 pre-commit files (64ms)",
     );
     expect(output).toContain("  src/app/checkout/route.ts\n");
     expect(output).toContain("  src/auth/session.ts\n");
@@ -233,11 +233,12 @@ describe("json reporter", () => {
 describe("format dispatcher", () => {
   test("routes to pretty, compact and json", () => {
     const report = makeReport();
-    expect(OUTPUT_FORMATS).toEqual(["pretty", "compact", "json"]);
-    expect(isOutputFormat("sarif")).toBe(false);
+    expect(OUTPUT_FORMATS).toEqual(["pretty", "compact", "json", "sarif", "markdown"]);
+    expect(isOutputFormat("sarif")).toBe(true);
+    expect(isOutputFormat("markdown")).toBe(true);
     expect(isOutputFormat("json")).toBe(true);
-    expect(formatReport("pretty", report, NO_COLOR)).toContain("commit-sniffer v0.1.0");
+    expect(formatReport("pretty", report, NO_COLOR)).toContain("commit-sniffer v0.2.0");
     expect(formatReport("compact", report, NO_COLOR)).toContain("src/app/checkout/route.ts:42:18");
-    expect(JSON.parse(formatReport("json", report, NO_COLOR)).version).toBe("0.1.0");
+    expect(JSON.parse(formatReport("json", report, NO_COLOR)).version).toBe("0.2.0");
   });
 });

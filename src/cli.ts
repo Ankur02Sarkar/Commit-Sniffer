@@ -8,6 +8,7 @@ import { loadConfig } from "./config/loader.js";
 import { RULE_IDS, type ResolvedConfig } from "./config/schema.js";
 import { CommitSnifferError, UsageError } from "./errors.js";
 import { runPreCommit } from "./engine.js";
+import { detectedToolLabels, initConfig } from "./init.js";
 import { createPalette } from "./reporters/color.js";
 import {
   OUTPUT_FORMATS,
@@ -24,7 +25,7 @@ export interface CliState {
   exitCode: number;
 }
 
-const COMMANDS = new Set(["check", "rules", "explain"]);
+const COMMANDS = new Set(["check", "init", "rules", "explain"]);
 
 /**
  * Normalize raw argv before handing it to cac:
@@ -104,6 +105,13 @@ export function buildCli(state: CliState): CAC {
     .option("--no-color", "Disable ANSI colors")
     .action(async (options: Record<string, unknown>) => {
       await runCheck(options, state);
+    });
+
+  cli
+    .command("init", "Generate a commit-sniffer.config.ts tailored to this repo")
+    .option("--force", "Overwrite an existing commit-sniffer.config.ts")
+    .action(async (options: Record<string, unknown>) => {
+      await runInit(options);
     });
 
   cli
@@ -210,6 +218,18 @@ async function runCheck(options: Record<string, unknown>, state: CliState): Prom
   }
 
   state.exitCode = report.exitCode;
+}
+
+async function runInit(options: Record<string, unknown>): Promise<void> {
+  const result = await initConfig({
+    cwd: process.cwd(),
+    force: options.force === true,
+  });
+  const detected = detectedToolLabels(result.detected);
+  process.stdout.write(
+    `Detected tooling: ${detected.length > 0 ? detected.join(", ") : "none"}\n`,
+  );
+  process.stdout.write(`Created ${result.relativePath}\n`);
 }
 
 async function runRules(options: Record<string, unknown>): Promise<void> {

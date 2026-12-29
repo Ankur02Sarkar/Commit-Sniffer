@@ -24,11 +24,24 @@ export { createFileParser, parseSource } from "./ast/parser.js";
 // Reporters.
 export {
   OUTPUT_FORMATS,
+  formatMarkdown,
   formatReport,
+  formatSarif,
   isOutputFormat,
   type OutputFormat,
   type ReportOptions,
 } from "./reporters/index.js";
+
+// Repo initialization (`commit-sniffer init`).
+export {
+  detectRepoTooling,
+  detectedToolLabels,
+  initConfig,
+  renderInitialConfig,
+  type InitOptions,
+  type InitResult,
+  type RepoDetection,
+} from "./init.js";
 
 // Errors.
 export { CommitSnifferError, ConfigError, GitError, UsageError } from "./errors.js";

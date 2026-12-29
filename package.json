@@ -1,6 +1,6 @@
 {
   "name": "commit-sniffer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deterministic pre-commit, CI, and AI-agent policy gate for files about to be committed",
   "type": "module",
   "bin": {

@@ -539,7 +539,7 @@ bun run build
 
 * [x] Core pre-commit file collector & pre-commit-scoped AST intersection engine
 * [x] v0.1.0 MVP: `env/undeclared-var`, `deps/install-script`, `deps/lockfile-drift`, `security/unsafe-sink`, `tests/test-sabotage`, `pretty` & `json` reporters
-* [ ] v0.2.0: `sarif` & `markdown` reporters, `scope/sensitive-zone`, `security/hardcoded-secret`, `commit-sniffer init`
+* [x] v0.2.0: `sarif` & `markdown` reporters, `scope/sensitive-zone`, `security/hardcoded-secret`, `commit-sniffer init`
 * [ ] v0.3.0: Opt-in `--network` npm supply-chain metadata checks (package age, deprecation, provenance)
 * [ ] v0.4.0: Plugin API for framework-specific packs (Next.js, Drizzle, Cloudflare Workers)
 * [ ] v0.5.0: Content-hash caching & benchmark suite across monorepos

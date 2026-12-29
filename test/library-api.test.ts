@@ -63,9 +63,11 @@ describe("public library API exports", () => {
     expect(DEFAULT_ENV_SOURCES).toContain(".env.example");
     expect(DEFAULT_SENSITIVE_ZONES.length).toBeGreaterThan(0);
 
-    expect(OUTPUT_FORMATS).toEqual(["pretty", "compact", "json"]);
+    expect(OUTPUT_FORMATS).toEqual(["pretty", "compact", "json", "sarif", "markdown"]);
     expect(isOutputFormat("json")).toBe(true);
-    expect(isOutputFormat("sarif")).toBe(false);
+    expect(isOutputFormat("sarif")).toBe(true);
+    expect(isOutputFormat("markdown")).toBe(true);
+    expect(isOutputFormat("xml")).toBe(false);
 
     const cfg = defineConfig({ rules: { "scope/blast-radius": "error" } });
     expect(cfg.rules).toEqual({ "scope/blast-radius": "error" });

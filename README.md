@@ -17,6 +17,9 @@ bun add -D commit-sniffer
 
 # Check your current branch against main
 bunx commit-sniffer --base main
+
+# Generate a starter commit-sniffer.config.ts tailored to your repo
+bunx commit-sniffer init
 ```
 
 ## Commands
@@ -26,6 +29,7 @@ Usage: commit-sniffer [command] [options]
 
 Commands:
   check (default)         Run policy checks on the pre-commit (untracked + uncommitted edits)
+  init                    Generate a commit-sniffer.config.ts tailored to this repo
   explain <rule-id>       Show detailed docs & examples for a specific rule
   rules                   List all active rules and their current severities
 ```
@@ -60,7 +64,7 @@ Policy & Execution Options:
   --no-cache              Disable incremental AST/content-hash caching
 
 Output Options:
-  -f, --format <type>     Output format: pretty | compact | json
+  -f, --format <type>     Output format: pretty | compact | json | sarif | markdown
   -o, --output <file>     Write report output to a file
   --agent                 Shortcut for --format json --quiet-pass on the default pre-commit target
   --quiet-pass            Suppress output when there are no findings
@@ -69,6 +73,18 @@ Output Options:
   -v, --version           Print version
   -h, --help              Print help
 ```
+
+### Init
+
+`commit-sniffer init [--force]` inspects the repository root and writes `commit-sniffer.config.ts` (importing `defineConfig`) with a commented starter configuration tailored to what it finds:
+
+* **Bun** — `bun.lock`, `bun.lockb`, `bunfig.toml`, or `packageManager: "bun@…"`
+* **Next.js** — `next` dependency or `next.config.{js,mjs,cjs,ts,mts}`; adds `**/.next/**` to `ignore`
+* **Drizzle** — `drizzle-orm` / `drizzle-kit`, `drizzle.config.*`, or `drizzle/` directory; notes the `drizzle/**` migration zone
+* **Docker Compose** — `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, or `compose.yaml`; included in `env.sources`
+* **Cloudflare Wrangler** — `wrangler.toml`, `wrangler.json`, or `wrangler.jsonc`; included in `env.sources`
+
+Existing env example files (`.env.example`, `.env.sample`, `.env.template`) are carried into `env.sources` (`.env.example` is always included). Refuses to overwrite an existing `commit-sniffer.config.ts` unless `--force` is passed.
 
 ## What it checks
 
@@ -280,7 +296,8 @@ Exports include:
 * `runPreCommit(options)` (options: `cwd`, `target`, `files`, `configPath`, `config`, `strict`, `only`, `skip`, `maxFiles`, `network`, `noCache`) → `RunReport`.
 * `defineConfig`, `defineRule`, `loadConfig`, `parseUserConfig`, `resolveConfig`, config defaults/types.
 * `listRules`, `getRule`, `BUILTIN_RULES`, `findAddedCallsInFiles`, `createCallMatcher`, `parseSource`, `createFileParser`, `LineIndex`.
-* `formatReport` with `OUTPUT_FORMATS`, `isOutputFormat`, `ReportOptions`, `OutputFormat`.
+* `formatReport` (plus `formatSarif` / `formatMarkdown`) with `OUTPUT_FORMATS`, `isOutputFormat`, `ReportOptions`, `OutputFormat`.
+* `initConfig`, `detectRepoTooling`, `detectedToolLabels`, `renderInitialConfig` and their types.
 * Error classes `CommitSnifferError`, `ConfigError`, `GitError`, `UsageError`, and all report/config/rule types.
 
 ## Output formats & exit codes
@@ -288,7 +305,21 @@ Exports include:
 * **`pretty`** — Colorized human-readable terminal report with aligned findings and suggestions.
 * **`compact`** — Single-line `file:line:col [severity] rule-id message` format for IDE problem matchers.
 * **`json`** — Structured machine-readable payload with `version`, `mode`, `ok`, `exitCode`, `strict`, `files`, `findings`, and `summary`.
+* **`sarif`** — SARIF v2.1.0 for GitHub Code Scanning / PR inline annotations. Includes the tool driver metadata, a rule catalog (all built-in rules plus custom rules seen in findings), deterministic results with `ruleId`, `ruleIndex`, `level` (`error`/`warning`), `locations` (`artifactLocation.uri`, `region.startLine`/`startColumn`/`endLine`, UTF-16 columns), `message`, and `properties` for suggestion/excerpt. Repository-level findings omit `locations`.
+* **`markdown`** — Clean PR-comment summary: heading, counts/exit/mode line, and a `Severity | Rule | Location | Message` table (suggestions appended as `↳ …`; pipes/newlines escaped).
 * **`--agent`** — Prints one-line JSON on findings and nothing on a clean pass (`--format json --quiet-pass`).
+* `-o/--output <file>` writes any format (for example `--format sarif --output commit-sniffer.sarif` or `--format markdown -o report.md`).
+* `--quiet` hides warnings from the printed findings/results in every format while keeping summary counts.
+
+Example GitHub Actions upload:
+
+```yaml
+- run: bunx commit-sniffer --base origin/${{ github.base_ref }} --format sarif --output commit-sniffer.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  if: always()
+  with:
+    sarif_file: commit-sniffer.sarif
+```
 
 Exit codes:
 
@@ -313,8 +344,9 @@ bun run build       # Build dist/cli.js, dist/index.js and .d.ts files
 ```text
 src/
 ├── cli.ts                    # CLI entrypoint (cac)
-├── index.ts                  # Public library exports (defineConfig, defineRule, runPreCommit, loadConfig, formatReport, types)
+├── index.ts                  # Public library exports (defineConfig, defineRule, runPreCommit, loadConfig, formatReport, initConfig, types)
 ├── engine.ts                 # Rule selection, execution, suppressions, policy evaluation, report building
+├── init.ts                   # Repo tooling detection and commit-sniffer.config.ts generation
 ├── types.ts                  # Core types (PreCommitFile, Finding, RunReport, ...)
 ├── errors.ts                 # Exit-code-2 error classes
 ├── ast/
@@ -359,6 +391,8 @@ src/
     ├── pretty.ts
     ├── compact.ts
     ├── json.ts
+    ├── sarif.ts              # SARIF v2.1.0 reporter
+    ├── markdown.ts           # PR-comment Markdown reporter
     └── index.ts              # Format dispatcher
 ```
 

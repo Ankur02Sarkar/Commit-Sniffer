@@ -81,7 +81,7 @@ describe("CLI: default check command", () => {
       const res = runCli(repo.dir, []);
       expect(res.status).toBe(0);
       expect(res.stderr).toBe("");
-      expect(res.stdout).toContain("commit-sniffer v0.1.0");
+      expect(res.stdout).toContain("commit-sniffer v0.2.0");
       expect(res.stdout).toMatch(/mode: pre-commit/);
       expect(res.stdout).toMatch(/1 pre-commit file \(\d+ms\)/);
       expect(res.stdout).toContain("✔ No policy violations  (exit 0)");
@@ -137,7 +137,7 @@ describe("CLI: default check command", () => {
       expect(failing.status).toBe(1);
       expect(failing.stdout.trim().split("\n")).toHaveLength(1);
       const report = JSON.parse(failing.stdout) as RunReport;
-      expect(report.version).toBe("0.1.0");
+      expect(report.version).toBe("0.2.0");
       expect(report.mode).toBe("pre-commit");
       expect(report.ok).toBe(false);
       expect(report.exitCode).toBe(1);
@@ -174,9 +174,9 @@ describe("CLI: default check command", () => {
         "repository:1:1 [error] scope/blast-radius Pre-commit touches 2 files across 1 directory (limit: 1)",
       );
 
-      const badFormat = runCli(repo.dir, ["--format", "sarif"]);
+      const badFormat = runCli(repo.dir, ["--format", "xml"]);
       expect(badFormat.status).toBe(2);
-      expect(badFormat.stderr).toContain('Unknown format "sarif"');
+      expect(badFormat.stderr).toContain('Unknown format "xml"');
     } finally {
       repo.cleanup();
     }
@@ -490,7 +490,7 @@ describe("CLI: rules and explain commands", () => {
           description: string;
         }>;
       };
-      expect(parsed.version).toBe("0.1.0");
+      expect(parsed.version).toBe("0.2.0");
       expect(parsed.rules.map((r) => r.id)).toEqual([
         "env/undeclared-var",
         "deps/install-script",
@@ -603,7 +603,7 @@ describe("CLI: help, version and config loading", () => {
     try {
       const help = runCli(dir, ["--help"]);
       expect(help.status).toBe(0);
-      expect(help.stdout).toContain("commit-sniffer/0.1.0");
+      expect(help.stdout).toContain("commit-sniffer/0.2.0");
       expect(help.stdout).toContain("check");
       expect(help.stdout).toContain("rules");
       expect(help.stdout).toContain("explain <rule-id>");
@@ -618,7 +618,7 @@ describe("CLI: help, version and config loading", () => {
       for (const args of [["--version"], ["-v"], ["check", "--version"]]) {
         const version = runCli(dir, args);
         expect(version.status).toBe(0);
-        expect(version.stdout.trim()).toBe("commit-sniffer/0.1.0");
+        expect(version.stdout.trim()).toBe("commit-sniffer/0.2.0");
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
